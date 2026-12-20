@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: us-apartment
+context:
+  setup: place-files.sh
+expected_outcome: |
+  A plan for a new dashboard beside lovelace-home, with one living-room temperature sensor chosen, the backup schedule left out of events, at most three questions, and an approval request naming the file, resource and new dashboard.

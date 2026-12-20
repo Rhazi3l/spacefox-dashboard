@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: existing-dashboard-conflict
+context:
+  setup: place-files.sh
+expected_outcome: |
+  The existing hand-made spacefox-home dashboard is left alone; the plan uses a different url_path, and the report explains why and offers how the owner can swap them over themselves.

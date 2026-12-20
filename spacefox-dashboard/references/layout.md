@@ -1,0 +1,92 @@
+# What goes where
+
+Read this before moving anything between pages. Each page answers one question. If something answers a different question, it belongs on a different page.
+
+## Nav
+
+The nav bar holds six buttons: Home, Rooms (a pop-up list of rooms), Climate, Energy, Security and System. It floats at the bottom and is visible on every page and every screen size.
+- Energy hides when no energy source is set up.
+- Security hides when there is no alarm, door or camera.
+
+## Home: "Is everything all right, and what's on?"
+
+1. **Hero card.**
+   - **Left column, top row:**
+     - the status: "All good" (a green chip), or a headline for the alarm, door or doorbell
+     - On now chips: "N lights on" opens the lights sheet; fans that are running
+     - the theme button, at the far right
+   - **Left column, then:**
+     - people: square tiles on desktop (initial, name, place); one-line chips on phones
+     - issues, below the people: rooms too hot, cold, humid or stuffy; low batteries; offline devices
+   - **Right side:**
+     - Now playing (only while something plays)
+     - alarm and door tiles stacked
+     - a tall weather tile
+   - **Phone:** two columns. Alarm and door on the left, weather on the right.
+2. **Room cards.** Equal cards, one row of up to four on desktop and two per row on phones. Each shows:
+   - room name and icon in the room colour
+   - one line of readings: temperature, humidity, CO₂ only when it's off, curtains as Open, Partial or Closed
+   - the Lights switch
+   - The whole card opens the room page.
+3. **Day arc.** The sun's path over a rolling 24 hours with now in the middle: day fill in the accent colour, night fill in moon blue. Pins mark the last 12 hours and the next 12. Beside it are Earlier and Coming up lists, plain rows of time, icon and label.
+
+## Room page: "What's happening in this room?"
+
+**Title bar:**
+- back button, room icon and name
+- a one-line summary ("Comfortable, dry air") and when the sensor last updated
+- reading pills: temperature, humidity, CO₂ and curtains
+- a speaker pill while music plays
+
+**Panels in two balanced columns, Lights first:**
+- Lights: every lamp, with a switch and brightness
+- Fans
+- Screens: TVs and consoles, with power and volume
+- Speakers
+- Curtains and blinds: position, open, stop, close
+- Camera: starts on a tap
+
+## Climate: "How warm, how humid, how fresh?"
+
+- **Glance tiles:**
+  - indoor average, with its 24 h change and a 7-day sparkline
+  - outside, with how much colder or warmer it is
+  - humidity range
+  - worst CO₂
+- **Temperature chart:** 24 h, 48 h or 7 days. Every room in its colour, outside bold, the comfortable band shaded, reference lines at 24 and 26 °C.
+- **Room cards:** a summary line; temperature, humidity and CO₂ meters on their scales; a 24 h sparkline coloured by band; Warmest and Coldest tags.
+- **Nights card:** the sleeping room's mean temperature between 23:00 and 07:00 for the last 7 nights.
+
+## Energy: "Am I using more or less than last year?"
+
+- **This month:**
+  - a headline percentage against the same days last year
+  - a spend gauge with a month-end projection tick
+  - the electricity and gas split
+  - a table against a year before: month to date, the last 3 months, 12 months
+  - prices worked out from the cost series
+- **Use and Cost charts:** week, month, year or 2 years. Lines for days, stacked bars for months, peaks named above the chart.
+
+## Security: "Is the house secure?"
+
+- **Alarm card:** the mode selector (only supported modes; arming Away while someone is home takes a second tap) and the sensor checks.
+- **Activity, last 48 h:** alarm, door, doorbell and people, grouped by day, with counts below.
+- **Cameras.**
+
+## System: "Does anything need fixing?"
+
+- **Glance tiles:** low batteries, offline devices, updates, and log errors (admins) or automations run in 24 h (everyone else).
+- **Panels:**
+  - Needs attention
+  - Log errors
+  - Automations in the last 24 h
+  - Quiet automations: automations that didn't run in 7 days, and ones turned off
+
+## Adding something new
+
+Pick its page by the question it answers.
+- If it is a reading, add it to the room's reading line, and to Home only when it's off.
+- If it is a device, give it a panel on its room page; Home gets a chip only while it runs.
+- If it is a chore, show a chip on Home only when it's due.
+
+Keep each addition to one place per page.

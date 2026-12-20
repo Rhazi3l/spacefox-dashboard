@@ -1,0 +1,134 @@
+{
+"rooms": [
+{
+"area": "living_room",
+"name": "Living Room",
+"icon": "mdi:sofa",
+"temperature": [
+"sensor.ecobee_temperature",
+"sensor.living_room_motion_temperature"
+],
+"humidity": [
+"sensor.ecobee_humidity"
+],
+"co2": [],
+"lights": [
+"light.floor_lamp",
+"light.ceiling"
+],
+"fans": [],
+"covers": [],
+"media": [
+"media_player.living_room_tv",
+"media_player.sonos_one"
+],
+"cameras": []
+},
+{
+"area": "bedroom",
+"name": "Bedroom",
+"icon": "mdi:bed",
+"temperature": [
+"sensor.bedroom_sensor_temperature"
+],
+"humidity": [
+"sensor.bedroom_sensor_humidity"
+],
+"co2": [],
+"lights": [
+"light.bedside"
+],
+"fans": [
+"fan.ceiling_fan"
+],
+"covers": [
+"cover.bedroom_blinds"
+],
+"media": [],
+"cameras": []
+},
+{
+"area": "kitchen",
+"name": "Kitchen",
+"icon": "mdi:stove",
+"temperature": [],
+"humidity": [],
+"co2": [],
+"lights": [
+"light.kitchen_pendants"
+],
+"fans": [],
+"covers": [],
+"media": [],
+"cameras": []
+}
+],
+"outdoor_areas": [
+{
+"area": "balcony",
+"name": "Balcony",
+"temperature": [
+"sensor.balcony_temperature"
+],
+"humidity": [],
+"co2": [],
+"lights": [],
+"fans": [],
+"covers": [],
+"media": [],
+"cameras": []
+}
+],
+"lights_without_area": [
+"light.all_lights_group"
+],
+"people": [
+{
+"entity": "person.aoife",
+"name": "Aoife",
+"state": "home"
+}
+],
+"presence_candidates": [],
+"weather": [
+"weather.forecast_home"
+],
+"alarm": [
+"alarm_control_panel.home_alarm"
+],
+"doors": [
+"binary_sensor.front_door"
+],
+"doorbells": [
+"event.front_doorbell"
+],
+"security_sensors": [
+"binary_sensor.hallway_motion"
+],
+"cameras": [],
+"media_players": [
+"media_player.living_room_tv",
+"media_player.sonos_one"
+],
+"outdoor_temperature": [
+"sensor.balcony_temperature"
+],
+"energy_sources": [
+"grid"
+],
+"event_candidates": [
+"sensor.pixel_8_next_alarm",
+"sensor.backup_next_scheduled_automatic_backup"
+],
+"dashboards": [
+"spacefox-home",
+"map"
+],
+"spacefox_resources": [],
+"locale_hints": {
+"unit_system": "\u00b0C",
+"currency": "EUR",
+"country": "IE",
+"time_zone": "Europe/Dublin"
+}
+}
