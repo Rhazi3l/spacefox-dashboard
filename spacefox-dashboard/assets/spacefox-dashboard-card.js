@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -123,12 +123,12 @@ const tone = (l) => (l ? l.tone : '');
 const rtone = (l) => (l && l.tone !== 'ok' ? l.tone : '');
 const lineTemp = (v) => (v === null || v === undefined ? 'var(--muted)' : (v = TF ? (v - 32) / 1.8 : v) < 18 ? 'var(--cold)' : v < 24 ? 'var(--good)' : 'var(--warn)');
 const gone = (v) => v === undefined || v === null || ['unavailable', 'unknown'].includes(v);
-// Set when a room page is pushed from Home, so its back button can go back instead of adding history.
-let FROM_HOME = false;
 // A panel to scroll to once the next room page draws ({ page, key }).
 let SCROLL = null;
 // Page data kept between visits (cards are rebuilt when views change), so charts draw at once and refresh quietly.
 const CACHE = new Map();
+// Set when Home or another page pushed the open room page, so the card's back button can go back instead of adding history.
+let PUSHED = false;
 // Average into n equal time buckets: 5-minute or raw readings become one smooth point per bucket.
 const thin = (pts, n) => {
   if (pts.length <= n) return pts;
@@ -196,7 +196,8 @@ class SpacefoxDashboardCard extends HTMLElement {
     const sr = this.shadowRoot;
     sr.addEventListener('click', (e) => { if (this._swallow && Date.now() - this._swallow < 700) { this._swallow = 0; e.stopPropagation(); e.preventDefault(); return; } if (this._held) { this._held = false; e.stopPropagation(); e.preventDefault(); return; } const el = e.target.closest('[data-a]'); if (el) { e.stopPropagation(); this._acts[+el.dataset.a]?.(); } });
     sr.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-a]:not(button)')) { e.preventDefault(); this._acts[+e.target.dataset.a]?.(); } });
-    sr.addEventListener('pointermove', (e) => {
+    // Chart tooltips follow the mouse; on touch a tap shows the reading under the finger.
+    const tipAt = (e) => {
       const el = e.target.closest?.('[data-h]');
       sr.querySelectorAll('.tip.on').forEach((t) => { if (!el || t.parentElement !== el) t.classList.remove('on'); });
       if (!el) return;
@@ -210,15 +211,17 @@ class SpacefoxDashboardCard extends HTMLElement {
       const dot = tip.querySelector(':scope>b'); dot.style.display = hit.y === null ? 'none' : ''; if (hit.y !== null) dot.style.top = `${hit.y * 100}%`;
       tip.classList.toggle('flip', hit.x > 0.6);
       tip.classList.add('on');
-    });
+    };
+    sr.addEventListener('pointermove', tipAt);
     // Day arc: pointing at a pin or a Coming up row lights up its twin.
     // A style rule, not a class: re-renders rewrite class attributes.
-    const twin = (e, on) => { const k = e.target.closest?.('[data-ev]')?.dataset.ev; const hl = sr.querySelector('style.hl') || sr.appendChild(Object.assign(document.createElement('style'), { className: 'hl' })); if (k) hl.textContent = on ? `.cu[data-ev="${k}"]{background:var(--hover)}.arc .dt[data-ev="${k}"]{box-shadow:0 0 0 2px var(--pc,var(--accent));color:var(--text)}` : ''; };
+    const twin = (e, on) => { const k = e.target.closest?.('[data-ev]')?.dataset.ev; const hl = sr.querySelector('style.sf-twin') || sr.appendChild(Object.assign(document.createElement('style'), { className: 'sf-twin' })); if (k) hl.textContent = on ? `.cu[data-ev="${k}"]{background:var(--hover)}.arc .dt[data-ev="${k}"]{box-shadow:0 0 0 2px var(--pc,var(--accent));color:var(--text)}` : ''; };
     sr.addEventListener('pointerover', (e) => twin(e, true)); sr.addEventListener('pointerout', (e) => twin(e, false));
     sr.addEventListener('focusin', (e) => twin(e, true)); sr.addEventListener('focusout', (e) => twin(e, false));
     sr.addEventListener('pointerleave', () => sr.querySelectorAll('.tip.on').forEach((t) => t.classList.remove('on')));
     sr.addEventListener('change', (e) => { const el = e.target.closest('[data-c]'); if (el) this._acts[+el.dataset.c]?.(el.value); });
     sr.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') tipAt(e);
       if (e.target.matches('input[type=range]')) this._busy = true;
       const el = e.target.closest('[data-hold]'); clearTimeout(this._holdT); this._held = false;
       if (el) { const fn = this._acts[+el.dataset.hold]; this._holdT = setTimeout(() => { this._held = true; navigator.vibrate?.(15); fn?.(); }, 550); }
@@ -227,7 +230,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     // Long press, right-click or the menu key runs a hold action; the menu key has no pointerType and no click to swallow.
     sr.addEventListener('contextmenu', (e) => { const el = e.target.closest('[data-hold]'); if (!el) return; e.preventDefault(); if (!this._held) { clearTimeout(this._holdT); this._held = !!e.pointerType; this._acts[+el.dataset.hold]?.(); } });
     sr.addEventListener('input', (e) => { if (e.target.type === 'range') this._fill(e.target); });
-    this._away = (e) => { if (this._roomsOpen && !e.composedPath().some((n) => n.classList?.contains('nav-rooms'))) { this._roomsOpen = false; this._swallow = e.composedPath().includes(this.shadowRoot) ? Date.now() : 0; this._render(); } };
+    this._away = (e) => { if (this._roomsOpen && !e.composedPath().some((n) => n.classList?.contains('nav'))) { this._roomsOpen = false; this._swallow = e.composedPath().includes(this.shadowRoot) ? Date.now() : 0; this._render(); } };
     this._esc = (e) => { if (e.key !== 'Escape') return; if (this._roomsOpen) { this._roomsOpen = false; this._render(); } else if (this._sheet) this._closeSheet(); };
     this._up = () => { if (this._busy) { this._busy = false; setTimeout(() => this._render(), 400); } };
   }
@@ -236,12 +239,15 @@ class SpacefoxDashboardCard extends HTMLElement {
     this._enterUntil = Date.now() + 1800; this._animUntil = Date.now() + 2600; this._countPending = !matchMedia('(prefers-reduced-motion: reduce)').matches; clearTimeout(this._enterT); this._enterT = setTimeout(() => this._render(), 2700);
     LIVE.add(this); if (THEME) this.dataset.theme = THEME;
     window.addEventListener('pointerup', this._up); window.addEventListener('pointercancel', this._up); window.addEventListener('pointerdown', this._away, true); window.addEventListener('keydown', this._esc);
+    // Charts size their SVG from the card width, so redraw when the card crosses the phone width (rotation, sidebar).
+    this._ro = this._ro || new ResizeObserver(([e]) => { const n = e.contentRect.width <= 700; if (n !== this._narrow) { this._narrow = n; if (this._hass) this._render(); } });
+    this._ro.observe(this);
     this._timer = setInterval(() => this._render(), 60000);
     this._loadTimer = setInterval(() => this._maybeLoad(this._page === 'energy' ? 36e5 : 0), 600000);
     if (this._hass) { this._render(); this._maybeLoad(6e4); }
   }
   disconnectedCallback() {
-    LIVE.delete(this);
+    LIVE.delete(this); this._ro?.disconnect(); if (this._locked) { this._locked = false; document.documentElement.style.removeProperty('overflow'); }
     window.removeEventListener('pointerup', this._up); window.removeEventListener('pointercancel', this._up); window.removeEventListener('pointerdown', this._away, true); window.removeEventListener('keydown', this._esc);
     clearInterval(this._timer); clearInterval(this._loadTimer); clearTimeout(this._pastT); clearTimeout(this._armT); clearTimeout(this._holdT); clearTimeout(this._retryT); clearTimeout(this._enterT); this._wrap?.classList.remove('enter', 'anim');
     this._save(); this._play = null; this._sheet = null; this._lay = null; this._busy = false; // cameras start stopped on every visit; a drag cut short must not block renders
@@ -385,7 +391,10 @@ class SpacefoxDashboardCard extends HTMLElement {
   _seenHint() { try { localStorage.setItem('sf-hold-hint', '1'); } catch { /* ignore */ } this._render(); }
   _hist(h) { try { localStorage.setItem('sf-hold-hint', '1'); } catch { /* ignore */ } this._nav(typeof h === 'string' ? h : `/history?entity_id=${h.join(',')}`); }
   _nav(path, replace = false) { history[replace ? 'replaceState' : 'pushState'](null, '', path); window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace } })); }
-  _room(view, key) { FROM_HOME = !ROOMS[this._page]; if (key) SCROLL = { page: view, key }; this._nav(link(view), !FROM_HOME); }
+  // From a non-room page a room is pushed (browser back returns); room to room replaces.
+  _room(view, key) { if (key) SCROLL = { page: view, key }; if (!ROOMS[this._page]) PUSHED = true; this._nav(link(view), !!ROOMS[this._page]); }
+  // Home Assistant's own header (and its back arrow) is hidden in kiosk mode: then room pages draw their own back button.
+  _bareHeader() { let n = this; while (n && n.tagName !== 'HUI-ROOT') n = n.parentNode || n.host; const h = n?.shadowRoot?.querySelector('.header'); return !h || getComputedStyle(h).display === 'none'; }
   _more(id) { this.dispatchEvent(new CustomEvent('hass-more-info', { detail: { entityId: id }, bubbles: true, composed: true })); }
   _call(svc, data = {}, target) { const [d, s] = svc.split('.'); return this._hass.callService(d, s, data, target); }
   _toast(message) { this.dispatchEvent(new CustomEvent('hass-notification', { detail: { message }, bubbles: true, composed: true })); }
@@ -427,9 +436,9 @@ class SpacefoxDashboardCard extends HTMLElement {
       ${axis ? `<div class="axis"><span>${axis === 'range' ? '' : lab(x0)}</span><span>${r(lo)} – ${r(hi)}</span><span>${axis === 'range' ? '' : lab(x1)}</span></div>` : ''}</div>`;
   }
   // Multi-series version of _spark: same gridlines, gradient fill and axis row.
-  _lines(series, { w = 700, h = 240, refs = [], fmt = (v) => `${v.toFixed(1)}°`, key = 'temp', ticks, tick: tickFn, lab, cls = '', edges = false, band } = {}) {
-    // Legend tap picks which series show (none picked = all); hold opens that sensor's history.
-    const sels = this._sels || (this._sels = {}), sel = sels[key] || (sels[key] = new Set()), on = (s) => !sel.size || sel.has(s.name);
+  _lines(series, { w = 700, h = 240, refs = [], fmt = (v) => `${v.toFixed(1)}°`, key = 'temp', ticks, tick: tickFn, lab, cls = '', edges = false, band, init } = {}) {
+    // Legend tap picks which series show (none picked = all; init = the first pick); hold opens that sensor's history.
+    const sels = this._sels || (this._sels = {}), sel = sels[key] || (sels[key] = new Set(init || [])), on = (s) => !sel.size || sel.has(s.name);
     for (const n of [...sel]) if (!series.some((s) => s.name === n)) sel.delete(n);
     const legend = `<div class="legend">${series.map((s) => `<button class="lg ${sel.size && !on(s) ? 'off' : ''} ${sel.has(s.name) ? 'sel' : ''}" aria-pressed="${sel.has(s.name)}" title="Tap to show or hide · hold for history" ${this._a(() => { if (sel.has(s.name)) sel.delete(s.name); else sel.add(s.name); this._animUntil = Date.now() + 2600; this._render(); })}${s.id ? ` data-hold="${this._act(() => this._hist([s.id]))}"` : ''}><i style="background:${s.color}"></i>${esc(s.name)}</button>`).join('')}</div>`;
     const S = series.filter(on).map((s) => ({ ...s, p: thin(s.pts.filter((q) => q.v !== null), 120) })).filter((s) => s.p.length > 1), all = S.flatMap((s) => s.p);
@@ -457,7 +466,7 @@ class SpacefoxDashboardCard extends HTMLElement {
   }
   _pills(rows, { w = 700, h = 170, key, keys, colors = [ACCENT], label = (t) => dayLabel(t), every = 1, fmt = (v) => v.toFixed(1), hi = rows.length - 1, bubbleKey, stack = false, names = [], unit = '', hiColor, deltas = false }) {
     keys = keys || [key];
-    if (matchMedia('(max-width:700px)').matches) w = Math.min(w, 440);
+    if ((this.clientWidth || innerWidth) <= 700) w = Math.min(w, 440);
     if (!rows.length) return `<div class="chart empty ${this._loadedAt ? '' : 'sk bars'}">${this._loadedAt ? 'No data yet' : ''}</div>`;
     const max = Math.max(0.0001, ...rows.map((r) => (stack ? keys.reduce((a, k) => a + (r[k] || 0), 0) : Math.max(...keys.map((k) => r[k] || 0)))));
     const slot = w / rows.length, n = stack ? 1 : keys.length, bw = Math.min(26, (slot * 0.62) / n), top = 26;
@@ -489,9 +498,9 @@ class SpacefoxDashboardCard extends HTMLElement {
     const c = cond || 'cloudy';
     const sun = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r * 1.9}" fill="url(#wxglow)"/>
       <g class="rays" style="transform-origin:${x}px ${y}px">${Array.from({ length: 8 }, (_, i) => { const a = (i * Math.PI) / 4; return `<line x1="${(x + Math.cos(a) * r * 1.35).toFixed(1)}" y1="${(y + Math.sin(a) * r * 1.35).toFixed(1)}" x2="${(x + Math.cos(a) * r * 1.6).toFixed(1)}" y2="${(y + Math.sin(a) * r * 1.6).toFixed(1)}" stroke="#e1d08e" stroke-width="${(r / 7).toFixed(1)}" stroke-linecap="round" opacity=".75"/>`; }).join('')}</g>
-      <circle cx="${x}" cy="${y}" r="${r}" fill="url(#wxsun)"/><circle cx="${x - r * 0.35}" cy="${y - r * 0.35}" r="${r * 0.28}" fill="#fff" opacity=".25"/>`;
+      <circle cx="${x}" cy="${y}" r="${r}" fill="url(#wxsun)"/><circle cx="${x - r * 0.35}" cy="${y - r * 0.35}" r="${r * 0.28}" style="fill:var(--hi)" opacity=".25"/>`;
     const cloud = (dx, dy, k, dark, cls = '') => `<g transform="translate(${dx} ${dy}) scale(${k})"><g class="cloud ${cls}">
-      <ellipse cx="53" cy="74" rx="34" ry="4" fill="#0e0f10" opacity=".25"/>
+      <ellipse cx="53" cy="74" rx="34" ry="4" style="fill:var(--shade)" opacity=".25"/>
       <g fill="url(#${dark ? 'wxcloud2' : 'wxcloud'})"><circle cx="34" cy="50" r="15"/><circle cx="55" cy="40" r="21"/><circle cx="74" cy="53" r="13"/><rect x="19" y="48" width="69" height="20" rx="10"/></g>
       ${dark ? '' : '<path d="M40 31a21 21 0 0 1 30 2" stroke="#f4f5f6" stroke-width="2.5" fill="none" stroke-linecap="round" opacity=".7"/>'}</g></g>`;
     const drops = (n, snow, x0 = 32, x1 = 70) => Array.from({ length: n }, (_, i) => { const x = x0 + (i * (x1 - x0)) / Math.max(1, n - 1); return snow
@@ -500,7 +509,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const bolt = '<path class="bolt" d="M55 62l-10 15h8l-5 13 14-18h-8l5-10z" fill="#e1d08e" stroke="#f0b48c" stroke-width="1" stroke-linejoin="round"/>';
     const fog = [70, 79, 88].map((y, i) => `<rect class="fogl" style="animation-delay:${i * 0.6}s" x="${22 + i * 5}" y="${y}" width="${56 - i * 8}" height="4" rx="2" fill="#c9c9d6" opacity=".55"/>`).join('');
     const moon = `<circle cx="50" cy="48" r="36" fill="url(#wxmoonglow)"/><path d="M60 18a30 30 0 1 0 22 46a25 25 0 1 1 -22 -46z" fill="url(#wxmoon)"/>
-      ${[[22, 22], [80, 26], [26, 74], [84, 78], [14, 48]].map(([x, y], i) => `<circle class="star" style="animation-delay:${i * 0.5}s" cx="${x}" cy="${y}" r="1.4" fill="#fff"/>`).join('')}`;
+      ${[[22, 22], [80, 26], [26, 74], [84, 78], [14, 48]].map(([x, y], i) => `<circle class="star" style="animation-delay:${i * 0.5}s" cx="${x}" cy="${y}" r="1.4"/>`).join('')}`;
     const wind = `<g fill="none" stroke="#c9e6ff" stroke-width="4" stroke-linecap="round" opacity=".85"><path class="gust" d="M14 42h48a9 9 0 1 0-9-9"/><path class="gust" style="animation-delay:.6s" d="M14 56h60a9 9 0 1 1-9 9"/><path class="gust" style="animation-delay:1.2s" d="M22 70h28"/></g>`;
     const body = {
       sunny: sun(50, 50, 22), exceptional: sun(50, 50, 22), 'clear-night': moon,
@@ -528,14 +537,6 @@ class SpacefoxDashboardCard extends HTMLElement {
       `<${act ? 'button' : 'div'} class="gx ${tone || ''}" ${act ? this._a(act) : ''}${h ? ` data-hold="${this._act(() => this._hist(h))}" title="Hold for history"` : ''}>${inner(icon, value, label, ring, chg)}${mini ? this._mini(mini) : ''}</${act ? 'button' : 'div'}>`).join('')}</section>`;
   }
 
-  // Hourly bars for the last 24 h: grey while comfortable, the band colour when not.
-  _hbars(points, act) {
-    const now = Date.now(), b = Array.from({ length: 24 }, (_, i) => { const t0 = now - (24 - i) * 36e5, v = (points || []).filter((q) => q.t >= t0 && q.t < t0 + 36e5).map((q) => q.v); return { t: t0, v: v.length ? v.reduce((s, x) => s + x, 0) / v.length : null }; });
-    const vs = b.map((x) => x.v).filter((v) => v !== null); if (vs.length < 2) return `<div class="hbars empty muted small">${this._loadedAt ? 'No data yet' : ''}</div>`;
-    const lo = Math.min(...vs) - 0.4, hi = Math.max(...vs) + 0.1;
-    return `<button class="hbars" aria-label="Last 24 hours" ${this._a(act)}>${b.map((x) => { if (x.v === null) return '<i class="gap"></i>'; const l = LEVELS.temp(x.v);
-      return `<i title="${hhmm(x.t)} ${x.v.toFixed(1)}°" style="height:${(15 + (85 * (x.v - lo)) / (hi - lo)).toFixed(0)}%;${rtone(l) ? `background:${l.color}` : ''}"></i>`; }).join('')}</button>`;
-  }
   _mini(vals) {
     const v = vals.filter((x) => Number.isFinite(x)); if (v.length < 2) return '';
     const lo = Math.min(...v), hi = Math.max(...v), Y = (x) => 22 - ((x - lo) / (hi - lo || 1)) * 20;
@@ -553,7 +554,6 @@ class SpacefoxDashboardCard extends HTMLElement {
     return parts.length ? parts.join(', ').replace(/^./, (x) => x.toUpperCase()) : 'No readings';
   }
   _rname(a, dim) { return `<div class="rname ${dim ? 'dim' : ''}"><ha-icon icon="${a.icon}"></ha-icon><span class="ellip">${esc(a.name)}</span></div>`; }
-  _lvl(l) { return l ? `<span class="lvl ${tone(l)}">${esc(l.word)}</span>` : ''; }
   _ring(frac, size, inner, { color = ACCENT, track = LINE, width = 6 } = {}) {
     const r = size / 2 - 6, f = Math.max(0, Math.min(1, frac || 0)), h = size / 2;
     return `<div class="ring" style="width:${size}px;height:${size}px" data-track="${track}" data-w="${width}"><svg viewBox="0 0 ${size} ${size}">${this._ticks((x) => (x < f ? color : null), { n: 48, full: true, cx: h, cy: h, r0: r - 6, r1: r + 3 })}</svg>
@@ -621,10 +621,11 @@ class SpacefoxDashboardCard extends HTMLElement {
   }
   _navBar() {
     const al = this._st(ALARM)?.state, urgent = ['triggered', 'pending'].includes(al) || (!!al?.startsWith('armed') && this._on(DOOR));
-    const btn = ([l, i, p]) => `<button ${this._a(() => { FROM_HOME = false; this._nav(link(p), true); })} class="${p === this._page ? 'active' : ''} ${p === 'security' && urgent ? 'urgent' : ''}" ${p === this._page ? 'aria-current="page"' : ''}><ha-icon icon="${i}"></ha-icon><span>${l}</span></button>`;
-    const inRoom = !!ROOMS[this._page], open = this._roomsOpen;
-    const rooms = `<div class="nav-rooms"><button class="${inRoom ? 'active' : ''} ${open ? 'open' : ''}" aria-haspopup="menu" aria-expanded="${!!open}" ${this._a(() => { this._roomsOpen = !open; this._render(); })}><ha-icon icon="mdi:floor-plan"></ha-icon><span class="nr-full">${inRoom ? esc(AREAS.find((a) => a.view === this._page)?.name || 'Rooms') : 'Rooms'}</span><span class="nr-short">Rooms</span></button>
-      <div class="pop ${open ? 'open' : ''}">${AREAS.map((a) => `<button class="${a.view === this._page ? 'active' : ''}" ${this._a(() => { this._roomsOpen = false; this._room(a.view); })}><ha-icon icon="${a.icon}" style="color:${a.color}"></ha-icon>${esc(a.name)}</button>`).join('')}</div></div>`;
+    const btn = ([l, i, p]) => `<button ${this._a(() => { PUSHED = false; this._nav(link(p), true); })} class="${p === this._page ? 'active' : ''} ${p === 'security' && urgent ? 'urgent' : ''}" ${p === this._page ? 'aria-current="page"' : ''}><ha-icon icon="${i}"></ha-icon><span>${l}</span></button>`;
+    // Rooms swaps the bar itself to the four rooms (no pop-up); the chevron, Escape or a tap elsewhere swaps it back.
+    const inRoom = !!ROOMS[this._page];
+    if (this._roomsOpen) return `<nav class="nav rooms-on" aria-label="Rooms"><button class="nav-x" aria-label="Back to the menu" ${this._a(() => { this._roomsOpen = false; this._render(); })}><ha-icon icon="mdi:chevron-left"></ha-icon><span>Menu</span></button>${AREAS.map((a, k) => `<button class="${a.view === this._page ? 'active' : ''}" style="--i:${k}" ${a.view === this._page ? 'aria-current="page"' : ''} ${this._a(() => { this._roomsOpen = false; this._room(a.view); })}><ha-icon icon="${a.icon}" style="color:${a.color}"></ha-icon><span class="nr-full">${esc(a.name)}</span><span class="nr-short">${esc(a.name.split(' ')[0])}</span></button>`).join('')}</nav>`;
+    const rooms = `<div class="nav-rooms"><button class="${inRoom ? 'active' : ''}" aria-expanded="false" ${this._a(() => { this._roomsOpen = true; this._render(); requestAnimationFrame(() => this.shadowRoot.querySelector('.nav.rooms-on button.active, .nav.rooms-on button:nth-child(2)')?.focus({ preventScroll: true })); })}><ha-icon icon="mdi:floor-plan"></ha-icon><span class="nr-full">${inRoom ? esc(AREAS.find((a) => a.view === this._page)?.name || 'Rooms') : 'Rooms'}</span><span class="nr-short">Rooms</span></button></div>`;
     const NAV = [['Home', 'mdi:home-outline', 'home'], ['Climate', 'mdi:thermometer', 'climate'], EN !== false && ['Energy', 'mdi:lightning-bolt-outline', 'energy'],
       (ALARM || DOOR || CAMERAS.length) && ['Security', 'mdi:shield-outline', 'security'], ['System', 'mdi:cog-outline', 'system']].filter(Boolean);
     return `<nav class="nav">${btn(NAV[0])}${AREAS.length ? rooms : ''}${NAV.slice(1).map(btn).join('')}</nav>`;
@@ -647,7 +648,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const i = (this._npi || 0) % media.length, [n, id] = media[i], s = this._st(id), a = s.attributes, playing = s.state === 'playing', pic = a.entity_picture_local || a.entity_picture;
     const b = (icon, svc, l) => `<button aria-label="${l} ${esc(n)}" ${this._a(() => this._call('media_player.' + svc, { entity_id: id }))}><ha-icon icon="${icon}"></ha-icon></button>`;
     return `<div class="hh-np"><button class="np-info" aria-label="${esc(n)} details" ${this._a(() => this._more(id))}><span class="np-art">${pic ? `<img src="${esc(pic)}" alt="">` : '<ha-icon icon="mdi:music"></ha-icon>'}</span>
-      <span class="np-txt"><b class="np-t">${esc(a.media_title || this._fmt(s))}</b><span class="muted small ellip">${esc([a.media_artist, n].filter(Boolean).join(' · '))}</span></span></button>
+      <span class="np-txt"><b class="np-t ellip mq"><span>${esc(a.media_title || this._fmt(s))}</span></b><span class="muted small ellip mq"><span>${esc([a.media_artist, n].filter(Boolean).join(' · '))}</span></span></span></button>
       <div class="np-ctl mini-btns">${b('mdi:skip-previous', 'media_previous_track', 'Previous')}${b(playing ? 'mdi:pause' : 'mdi:play', 'media_play_pause', playing ? 'Pause' : 'Play')}${b('mdi:skip-next', 'media_next_track', 'Next')}${media.length > 1 ? `<button class="np-more" aria-label="Show the next player" ${this._a(() => { this._npi = i + 1; this._render(); })}>${i + 1}/${media.length}</button>` : ''}</div></div>`;
   }
   _mediaRow(id, name, ctl) {
@@ -658,7 +659,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const sub = [this._fmt(s), a.media_title, a.media_artist].filter(Boolean).join(' · ');
     const power = !(a.supported_features & 4) && (a.supported_features & 384) === 384 && s.state !== 'unavailable', isOn = !['off', 'standby', 'unavailable'].includes(s.state);
     return `<div class="media ${playing ? 'on' : ''}">
-      <div class="row-top"><button class="grow min0 who" ${this._a(() => this._more(id))}><span class="ico round"><ha-icon icon="${playing ? 'mdi:music' : power ? 'mdi:television' : 'mdi:speaker'}"></ha-icon></span><span class="min0"><div class="h3 ellip">${esc(name)}</div><div class="muted tiny ellip">${esc(sub)}</div></span></button>
+      <div class="row-top"><button class="grow min0 who" ${this._a(() => this._more(id))}><span class="ico round"><ha-icon icon="${playing ? 'mdi:music' : power ? 'mdi:television' : 'mdi:speaker'}"></ha-icon></span><span class="min0"><div class="h3 ellip mq"><span>${esc(name)}</span></div><div class="muted tiny ellip mq"><span>${esc(sub)}</span></div></span></button>
       ${active ? `<div class="mini-btns">${[['mdi:skip-previous', 'media_previous_track', 'Previous'], [playing ? 'mdi:pause' : 'mdi:play', 'media_play_pause', playing ? 'Pause' : 'Play'], ['mdi:skip-next', 'media_next_track', 'Next']]
         .map(([i, svc, l]) => `<button aria-label="${l} ${esc(name)}" ${this._a(() => this._call('media_player.' + svc, { entity_id: id }))}><ha-icon icon="${i}"></ha-icon></button>`).join('')}</div>` : ''}
       ${power ? `<button class="sw ${isOn ? 'on' : ''}" role="switch" aria-checked="${isOn}" aria-label="${esc(name)} power" ${this._a(() => this._call(`media_player.turn_${isOn ? 'off' : 'on'}`, { entity_id: id }))}></button>` : ''}</div>
@@ -730,14 +731,14 @@ class SpacefoxDashboardCard extends HTMLElement {
     const since = (t) => { const d0 = new Date().setHours(0, 0, 0, 0); return !Number.isFinite(t) ? '' : t >= d0 ? `Since ${hhmm(t)}` : t >= d0 - 864e5 ? `Since yesterday ${hhmm(t)}` : `Since ${dayLabel(t)}`; };
     const nsec = (ALARM ? 1 : 0) + (DOOR ? 1 : 0), hcols = ['minmax(0,1fr)', media.length && 'minmax(190px,240px)', nsec && 'minmax(190px,240px)', WEATHER && 'minmax(140px,170px)'].filter(Boolean).join(' ');
     return `<section class="panel hhero ${media.length ? 'has-np' : ''} ${nsec ? (nsec === 1 ? 'one-sec' : '') : 'no-sec'} ${WEATHER ? '' : 'no-wx'}" style="--hcols:${hcols}">
-        <div class="hh-l"><div class="hh-top">${!head ? '' : head.act ? `<button class="h2 hl ${head.tone}" ${this._a(head.act)}>${esc(head.t)}</button>` : `<div class="h2 hl">${esc(head.t)}</div>`}${alerts.length || head ? '' : '<div class="now"><span class="nchip ok"><ha-icon icon="mdi:check-circle-outline"></ha-icon>All good</span></div>'}${(() => { const on = [];
+        <div class="hh-l"><div class="who">${PEOPLE.map(([n, id, pid]) => { const inH = this._isHome([n, id, pid]), z = st(pid)?.state, zn = !inH && z && !['not_home', 'home', 'unknown', 'unavailable'].includes(z) ? z.replace(/^.* - /, '') : '';
+            const ic = inH ? 'mdi:home' : /work|office|school/i.test(zn) ? 'mdi:briefcase' : 'mdi:map-marker-outline', where = inH ? 'Home' : zn || 'Away';
+            return `<span class="pw ${inH ? 'home' : /work|office|school/i.test(zn) ? 'work' : 'away'}" title="${esc(n)}: ${esc(where)}"><span class="pp">${esc(n[0])}</span><span class="pw-t"><span class="pw-n">${esc(n)}</span><span class="pw-s"><ha-icon icon="${ic}"></ha-icon><span class="pw-w">${esc(where)}</span></span></span></span>`; }).join('')}${(() => { const l = THEME === 'light'; return `<button class="thm" aria-label="Switch to ${l ? 'dark' : 'light'} mode" title="${l ? 'Dark' : 'Light'} mode" ${this._a(() => this._setTheme(l ? 'dark' : 'light'))}><ha-icon icon="${l ? 'mdi:weather-night' : 'mdi:white-balance-sunny'}"></ha-icon></button>`; })()}</div>
+          <div class="hh-top">${!head ? '' : head.act ? `<button class="h2 hl ${head.tone}" ${this._a(head.act)}>${esc(head.t)}</button>` : `<div class="h2 hl">${esc(head.t)}</div>`}${alerts.length || head ? '' : '<div class="now"><span class="nchip ok"><ha-icon icon="mdi:check-circle-outline"></ha-icon>All good</span></div>'}${(() => { const on = [];
             if (lightsOn) on.push(['mdi:lightbulb-group', `${lightsOn} ${lightsOn === 1 ? 'light' : 'lights'} on`, () => { this._lsheet = !this._lsheet; this._render(); }, 'lt']);
             const fans = Object.entries(ROOMS).flatMap(([v, r]) => r.fans.filter(([id]) => st(id)?.state === 'on').map(([id]) => [v, id]));
             if (fans.length) on.push(['mdi:fan', fans.length === 1 ? `${this._name(fans[0][1])} on` : `${fans.length} fans on`, () => this._room(fans[0][0], 'fans')]);
-            return on.length ? `<div class="now onnow">${on.map(([i, t, act, k]) => `<button class="nchip ${k || ''}" ${k ? `aria-expanded="${!!this._lsheet}"` : ''} ${this._a(act)}><ha-icon icon="${i}"></ha-icon>${esc(t)}${k ? '<ha-icon class="chev" icon="mdi:chevron-down"></ha-icon>' : ''}</button>`).join('')}</div>` : ''; })()}${(() => { const l = THEME === 'light'; return `<button class="thm" aria-label="Switch to ${l ? 'dark' : 'light'} mode" title="${l ? 'Dark' : 'Light'} mode" ${this._a(() => this._setTheme(l ? 'dark' : 'light'))}><ha-icon icon="${l ? 'mdi:weather-night' : 'mdi:white-balance-sunny'}"></ha-icon></button>`; })()}</div>
-          ${PEOPLE.length ? '' : '<!--'}<div class="who">${PEOPLE.map(([n, id, pid]) => { const inH = this._isHome([n, id, pid]), z = st(pid)?.state, zn = !inH && z && !['not_home', 'home', 'unknown', 'unavailable'].includes(z) ? z.replace(/^.* - /, '') : '';
-            const ic = inH ? 'mdi:home' : /work|office|school/i.test(zn) ? 'mdi:briefcase' : 'mdi:map-marker-outline', where = inH ? 'Home' : zn || 'Away';
-            return `<span class="pw ${inH ? 'home' : /work|office|school/i.test(zn) ? 'work' : 'away'}" title="${esc(n)}: ${esc(where)}"><span class="pp">${esc(n[0])}</span><span class="pw-t"><span class="pw-n">${esc(n)}</span><span class="pw-s"><ha-icon icon="${ic}"></ha-icon><span class="pw-w">${esc(where)}</span></span></span></span>`; }).join('')}</div>${PEOPLE.length ? '' : '-->'}
+            return on.length ? `<div class="now onnow">${on.map(([i, t, act, k]) => `<button class="nchip ${k || ''}" ${k ? `aria-expanded="${!!this._lsheet}"` : ''} ${this._a(act)}><ha-icon icon="${i}"></ha-icon>${esc(t)}${k ? '<ha-icon class="chev" icon="mdi:chevron-down"></ha-icon>' : ''}</button>`).join('')}</div>` : ''; })()}</div>
 
           ${alerts.length ? `<div class="now issues">${alerts.map(([i, t, tn, act]) => `<button class="nchip ${tn}" ${this._a(act)}><ha-icon icon="${i}"></ha-icon>${esc(t)}</button>`).join('')}</div>` : ''}</div>
         ${this._npTile(media)}
@@ -753,7 +754,7 @@ class SpacefoxDashboardCard extends HTMLElement {
         const sw = al.length ? `<button class="rsw ${lit ? 'on' : ''} ${pend ? 'pend' : ''}" role="switch" aria-checked="${lit}" aria-label="${esc(a.name)} lights" ${this._a(() => this._do(lit ? on : al, !lit, 'light'))}><ha-icon icon="mdi:lightbulb${lit ? '-on' : '-outline'}"></ha-icon><span class="rsw-l">Lights</span><span class="rsw-n">${lit ? `${on.length} on` : 'off'}</span><span class="sw ${lit ? 'on' : ''}"></span></button>` : '';
         return `<div class="panel room" style="--c:${a.color}"><button class="rlink" aria-label="Open ${esc(a.name)}" ${this._a(() => this._room(a.view))}></button>
           ${this._rname(a)}
-          <div class="rm-vals">${[...(a.temp ? [['mdi:thermometer', 'Temperature', tv !== null ? tv.toFixed(1) : '–', '°', LEVELS.temp(tv)]] : []), ...(a.hum ? [['mdi:water-percent', 'Humidity', hu !== null ? Math.round(hu) : '–', '%', LEVELS.hum(hu)]] : []), ...(a.co2 && rtone(LEVELS.co2(num(st(a.co2)?.state))) ? [(() => { const c = num(st(a.co2)?.state); return ['mdi:molecule-co2', 'CO₂', Math.round(c), 'ppm', LEVELS.co2(c)]; })()] : []), ...(() => { const pos = (ROOMS[a.view]?.covers || []).map(([id]) => st(id)?.attributes.current_position).filter((p) => p !== undefined); if (!pos.length) return []; const p = Math.round(pos.reduce((x, y) => x + y, 0) / pos.length); return [[p > 5 ? 'mdi:curtains' : 'mdi:curtains-closed', 'Curtains', p <= 5 ? 'Closed' : p >= 95 ? 'Open' : 'Partial', '', null]]; })()].map(([ic, nm, v, u, l]) => `<div title="${nm}"><ha-icon class="rv-ico" icon="${ic}" aria-label="${nm}"></ha-icon><span class="mono big" style="color:${l && l.tone !== 'ok' ? `color-mix(in oklab,${l.color},var(--text) var(--tm))` : 'inherit'}">${v}</span><span class="muted tiny">${u}</span></div>`).join('')}</div>
+          <div class="rm-vals">${[...(a.temp ? [['mdi:thermometer', 'Temperature', tv !== null ? tv.toFixed(1) : '–', '°', LEVELS.temp(tv)]] : []), ...(a.hum ? [['mdi:water-percent', 'Humidity', hu !== null ? Math.round(hu) : '–', '%', LEVELS.hum(hu)]] : []), ...(a.co2 && rtone(LEVELS.co2(num(st(a.co2)?.state))) ? [(() => { const c = num(st(a.co2)?.state); return ['mdi:molecule-co2', 'CO₂', Math.round(c), 'ppm', LEVELS.co2(c)]; })()] : []), ...(() => { const pos = (ROOMS[a.view]?.covers || []).map(([id]) => st(id)?.attributes.current_position).filter((p) => p !== undefined); if (!pos.length) return []; const p = Math.round(pos.reduce((x, y) => x + y, 0) / pos.length); return [[p > 5 ? 'mdi:curtains' : 'mdi:curtains-closed', 'Curtains', p <= 5 ? 'Closed' : p >= 95 ? 'Open' : `${p}%`, '', null]]; })()].map(([ic, nm, v, u, l]) => `<div title="${nm}"><ha-icon class="rv-ico" icon="${ic}" aria-label="${nm}"></ha-icon><span class="mono" style="color:${l && l.tone !== 'ok' ? `color-mix(in oklab,${l.color},var(--text) var(--tm))` : 'inherit'}">${v}</span><span class="muted tiny">${u}</span></div>`).join('')}</div>
           <div class="room-foot">${sw}${chipsR.map(([i, t, k]) => `<button class="fchip" ${this._a(() => this._room(a.view, k))}><ha-icon icon="${i}"></ha-icon>${esc(t)}</button>`).join('')}</div></div>`;
       }).join('')}</div>
       <div class="slot">${this._dayPanel()}</div>`;
@@ -858,12 +859,12 @@ class SpacefoxDashboardCard extends HTMLElement {
     const area = (p) => p.split('M').filter(Boolean).map((g) => { const q = g.split('L'); return `M${g}L${q[q.length - 1].split(',')[0]},${B}L${q[0].split(',')[0]},${B}Z`; }).join('');
     // Each event opens where it can be seen or dealt with.
     const go0 = { door: () => this._more(DOOR), bell: () => this._openSheet('door'), alarm: () => this._more(ALARM) }, go = (k) => go0[k] || (k?.startsWith('e:') ? () => this._more(k.slice(2)) : null);
-    const pin = (t, cls, icon, title, k, n = 1) => { const at = `data-ev="${t}" style="left:${pc(X(t), W)}%;top:${pc(Y(t), H)}%;--pd:${(0.1 + (X(t) / W) * 1.6).toFixed(2)}s;--pc:${tod(t) >= rise && tod(t) <= set ? 'var(--accent)' : 'var(--moon)'}" title="${esc(title)}"`, ic = `<ha-icon icon="${icon}"></ha-icon>${n > 1 ? `<i class="pn">${n}</i>` : ''}`;
-      return go(k) ? `<button class="${cls}" ${at} aria-label="${esc(title)}" ${this._a(go(k))}>${ic}</button>` : `<span class="${cls}" ${at}>${ic}</span>`; };
+    const pin = (t, cls, icon, title, k, n = 1) => { const at = `data-ev="${t}" class="${cls} ${Y(t) < H / 2 ? 'tb' : ''} ${X(t) < W * 0.25 ? 'tl' : X(t) > W * 0.75 ? 'tr' : ''}" style="left:${pc(X(t), W)}%;top:${pc(Y(t), H)}%;--pd:${(0.1 + (X(t) / W) * 1.6).toFixed(2)}s;--pc:${tod(t) >= rise && tod(t) <= set ? 'var(--accent)' : 'var(--moon)'}" data-tip="${esc(title)}"`, ic = `<ha-icon icon="${icon}"></ha-icon>${n > 1 ? `<i class="pn">${n}</i>` : ''}`;
+      return go(k) ? `<button ${at} aria-label="${esc(title)}" ${this._a(go(k))}>${ic}</button>` : `<span ${at}>${ic}</span>`; };
     // Pins under ~1 h apart would overlap on a phone: one pin, the most urgent icon, a count, and every event in its tooltip.
-    const PRI = { alarm: 0, door: 1, bell: 2 };
+    const PRI = { alarm: 0, door: 1, bell: 2 }, pri = (e) => (e[2].startsWith('Alarm triggered') ? -1 : PRI[e[3]] ?? 9);
     const pins = (evs, cls) => evs.reduce((gs, e) => { const g = gs[gs.length - 1]; if (g && X(e[0]) - X(g[0][0]) < W * 0.04) g.push(e); else gs.push([e]); return gs; }, [])
-      .map((g) => { const [t, i, , k] = g.reduce((a, b) => ((PRI[b[3]] ?? 9) < (PRI[a[3]] ?? 9) ? b : a)); return pin(t, cls, i, g.map(([u, , l]) => `${when(u)} ${l}`).join(' · '), k, g.length); }).join('');
+      .map((g) => { const [t, i, , k] = g.reduce((a, b) => (pri(b) < pri(a) ? b : a)); return pin(t, cls, i, [...g.slice(0, 4).map(([u, , l]) => `${when(u)} ${l}`), ...(g.length > 4 ? [`+${g.length - 4} more`] : [])].join('\n'), k, g.length); }).join('');
     const ahead = this._upcoming().filter(([t]) => t < now + D / 2), past = (this._data.past || []).filter(([t]) => t >= t0);
     const day0 = new Date(now).setHours(0, 0, 0, 0), marks = [];
     for (const d of [-1, 0, 1]) for (const [f, l] of [[rise, 'Sunrise'], [set, 'Sunset']]) { const dd = new Date(day0); dd.setDate(dd.getDate() + d); dd.setMinutes(Math.round(f * 1440)); const t = +dd; if (t > t0 + D * 0.1 && t < now + D * 0.4 && Math.abs(t - now) > D * 0.09) marks.push([t, l]); }
@@ -877,9 +878,9 @@ class SpacefoxDashboardCard extends HTMLElement {
         <line x1="0" x2="${W}" y1="${B}" y2="${B}" class="hz"/>${dayP ? `<path d="${area(dayP)}" fill="url(#dayf)"/>` : ''}${nightP ? `<path d="${area(nightP)}" fill="url(#nightf)"/>` : ''}<line x1="${W / 2}" x2="${W / 2}" y1="4" y2="${H}" class="nowl"/><path d="${all}" class="night"/><path d="${all}" class="arcl" stroke="url(#arcl)"/></svg>
         ${pins(past, 'dt past')}
         ${pins(ahead, 'dt')}
-        <span class="sun ${num(sun.elevation) > 0 ? 'up' : ''}" style="left:50%;top:${pc(Y(now), H)}%" title="Now ${hhmm(now)}"></span></div>
-        <span class="dl" style="left:0;transform:none">12 h ago</span>${marks.map(([t, l]) => `<span class="dl" style="left:${pc(X(t), W)}%" title="${l}"><span class="lw">${l} </span>${hhmm(t)}</span>`).join('')}<span class="dl now" style="left:50%">Now</span><span class="dl" style="left:auto;right:0;transform:none">in 12 h</span></div>
-      <div class="coming">${past.length ? `<div class="eyebrow">Earlier<span class="hcnt">${past.length}</span></div>${past.slice(-3).map(row).join('')}` : ''}
+        <span class="sun ${num(sun.elevation) > 0 ? 'up' : ''}" style="left:50%;top:${pc(Y(now), H)}%"></span></div>
+        <span class="dl" style="left:0;transform:none">12 h ago</span>${marks.map(([t, l]) => `<span class="dl" style="left:${pc(X(t), W)}%"><span class="lw">${l} </span>${hhmm(t)}</span>`).join('')}<span class="dl now" style="left:50%">Now</span><span class="dl" style="left:auto;right:0;transform:none">in 12 h</span></div>
+      <div class="coming">${past.length ? `<div class="eyebrow">Earlier<span class="hcnt">${past.length}</span></div>${((tr) => [...tr, ...past.filter((e) => !tr.includes(e)).slice(-(3 - tr.length))].sort((x, y) => x[0] - y[0]))(past.filter((e) => e[2].startsWith('Alarm triggered')).slice(-1)).map(row).join('')}` : ''}
         <div class="eyebrow ${past.length ? 'pad' : ''}">Coming up${ahead.length ? `<span class="hcnt">${ahead.length}</span>` : ''}</div>${ahead.length ? `<div class="rems">${ahead.slice(0, 3).map(row).join('')}</div>` : '<div class="muted small">Nothing in the next 12 hours</div>'}</div>
     </section>`;
   }
@@ -903,20 +904,19 @@ class SpacefoxDashboardCard extends HTMLElement {
     const ago = (pts2) => { const t = Date.now() - 864e5; return pts2.length ? pts2.reduce((b, q) => (Math.abs(q.t - t) < Math.abs(b.t - t) ? q : b)) : null; };
     const chg = (now2, pts2) => { const b = ago(pts2); if (now2 === null || !b || Math.abs(b.t - (Date.now() - 864e5)) > 2 * 36e5) return null; const x = now2 - b.v;
       return { txt: `${x > 0.05 ? '↑' : x < -0.05 ? '↓' : ''}${Math.abs(x).toFixed(1)}° in 24 h`, title: `${x >= 0 ? 'Up' : 'Down'} ${Math.abs(x).toFixed(1)}° since this time yesterday` }; };
-    const thin = (pts2) => pts2.filter((q, i) => i % 4 === 0).map((q) => q.v);
     return `${this._glance([
-        ['mdi:home-thermometer', avg !== null ? `${avg.toFixed(1)}°` : '–', 'Indoor average', '', null, thin(indoor), null, chg(avg, indoor)],
-        ['mdi:thermometer', out !== null ? `${out.toFixed(1)}°` : '–', avg !== null && out !== null ? `Outside · ${Math.abs(avg - out).toFixed(1)}° ${out <= avg ? 'colder' : 'warmer'}` : 'Outside', '', OUTSIDE ? () => this._more(OUTSIDE) : WEATHER ? () => this._more(this._wxId()) : null, OUTSIDE ? thin(wk(OUTSIDE)) : null, null, OUTSIDE ? chg(out, wk(OUTSIDE)) : null],
+        ['mdi:home-thermometer', avg !== null ? `${avg.toFixed(1)}°` : '–', 'Indoor average', '', null, null, null, chg(avg, indoor)],
+        ['mdi:thermometer', out !== null ? `${out.toFixed(1)}°` : '–', avg !== null && out !== null ? `Outside · ${Math.abs(avg - out).toFixed(1)}° ${out <= avg ? 'colder' : 'warmer'}` : 'Outside', '', OUTSIDE ? () => this._more(OUTSIDE) : WEATHER ? () => this._more(this._wxId()) : null, null, null, OUTSIDE ? chg(out, wk(OUTSIDE)) : null],
         ['mdi:water-percent', hums.length ? `${Math.round(Math.min(...hums))}–${Math.round(Math.max(...hums))}%` : '–', 'Humidity range', hums.length ? [LEVELS.hum(Math.min(...hums)), LEVELS.hum(Math.max(...hums))].map(rtone).sort((x, y) => ['ok', 'mid', 'bad'].indexOf(y) - ['ok', 'mid', 'bad'].indexOf(x))[0] : '', null],
         ['mdi:molecule-co2', co2 !== null ? `${Math.round(co2)} ppm` : '–', co2r ? `${co2r.a.name} CO₂ · ${LEVELS.co2(co2).word.toLowerCase()}` : 'CO₂', rtone(LEVELS.co2(co2)), co2r ? () => this._more(co2r.a.co2) : null],
       ].map((x, i) => (i === 3 && !co2r ? null : x)), [TA.map((a) => a.temp), OUTSIDE ? [OUTSIDE] : null, AREAS.filter((a) => a.hum).map((a) => a.hum), AREAS.filter((a) => a.co2).map((a) => a.co2)])}
-      <section class="panel">${this._head('mdi:chart-bell-curve', 'Temperature', `<div class="hbtns">${this._seg([['24h', '24 h'], ['48h', '48 h'], ['7d', '7 d']], rng, (k) => { this._range = k; this._animUntil = Date.now() + 2600; this._render(); })}<button class="chip ibtn" aria-label="Temperature history" title="History" ${this._a(() => this._hist([...TA.map((a) => a.temp), OUTSIDE].filter(Boolean)))}><ha-icon icon="mdi:chart-timeline-variant"></ha-icon></button></div>`)}${this._lines(series, { w: 1100, h: 190, refs: [24, 26].map(cT), band: [18, 24].map(cT) })}</section>
+      <section class="panel">${this._head('mdi:chart-bell-curve', 'Temperature', `<div class="hbtns">${this._seg([['24h', '24 h'], ['48h', '48 h'], ['7d', '7 d']], rng, (k) => { this._range = k; this._animUntil = Date.now() + 2600; this._render(); })}<button class="chip ibtn" aria-label="Temperature history" title="History" ${this._a(() => this._hist([...TA.map((a) => a.temp), OUTSIDE].filter(Boolean)))}><ha-icon icon="mdi:chart-timeline-variant"></ha-icon></button></div>`)}${this._lines(series, { w: 1100, h: 190, refs: [24, 26].map(cT), band: [18, 24].map(cT), init: AREAS.map((a) => a.name) })}</section>
       <div class="rooms" style="--rn:${rn(AREAS.filter((a) => a.temp || a.hum).length)}">${AREAS.filter((a) => a.temp || a.hum).map((a) => {
         const tv = num(st(a.temp)?.state), hu = num(st(a.hum)?.state), bat = a.bat ? num(st(a.bat)?.state) : null;
         return `<section class="panel sroom" style="--c:${a.color}">
           <div class="room-head"><button class="rn-link" aria-label="Open ${esc(a.name)}" ${this._a(() => this._room(a.view))}>${this._rname(a)}</button>${bat !== null && bat < BAT_LOW ? `<span class="lvl bad">Battery ${Math.round(bat)}%</span>` : a === warmest ? '<span class="delta">Warmest</span>' : a === coldest ? '<span class="delta">Coldest</span>' : ''}<span class="grow"></span><button class="chip ibtn" aria-label="${esc(a.name)} history" title="History" ${this._a(() => this._hist([a.temp, a.hum, a.co2].filter(Boolean)))}><ha-icon icon="mdi:chart-timeline-variant"></ha-icon></button></div>
           <div class="rsay muted small">${esc(this._say(tv, hu, a.co2 ? num(st(a.co2)?.state) : null))}</div>
-          <div class="sr-vals">${(() => {
+          <div class="sr-vals" style="--n:${a.co2 ? 3 : 2}">${(() => {
             const m = (id, v, unit, icon, l, sc) => `<button class="meter" title="${esc(this._st(id)?.attributes.friendly_name || '')}" ${this._a(() => this._more(id))}><span class="sr-mid" style="color:${l && l.tone !== 'ok' ? `color-mix(in oklab,${l.color},var(--text) var(--tm))` : 'inherit'}"><ha-icon class="rv-ico" icon="${icon}"></ha-icon>${v}<small>${unit}</small></span>${this._scale(num(v), sc, l)}</button>`;
             const c = a.co2 ? num(st(a.co2)?.state) : null;
             return (a.temp ? m(a.temp, tv !== null ? tv.toFixed(1) : '–', TU(), 'mdi:thermometer', LEVELS.temp(tv), [12, 30, 18, 24].map(cT)) : '') + (a.hum ? m(a.hum, hu !== null ? Math.round(hu) : '–', '%', 'mdi:water-percent', LEVELS.hum(hu), [20, 80, 40, 60]) : '')
@@ -1083,15 +1083,14 @@ class SpacefoxDashboardCard extends HTMLElement {
     const tv = num(st(a.temp)?.state), hu = num(st(a.hum)?.state);
     const lamps = this._areaLights(r.area).map((id) => [id, this._name(id)]), lightsOn = lamps.filter(([id]) => this._on(id)).length;
     const lt = LEVELS.temp(tv), lh = LEVELS.hum(hu);
-    // Back goes back when Home pushed this page, otherwise it swaps to Home without adding history.
-    const back = () => { if (FROM_HOME) { FROM_HOME = false; history.back(); } else this._nav(link('home'), true); };
     const co = a.co2 ? num(st(a.co2)?.state) : null;
     const vals = [...(a.temp ? [[a.temp, tv !== null ? `${tv.toFixed(1)}°` : '–', lt, 'mdi:thermometer', 'Temperature']] : []), ...(a.hum ? [[a.hum, hu !== null ? `${Math.round(hu)}%` : '–', lh, 'mdi:water-percent', 'Humidity']] : []),
       ...(a.co2 ? [[a.co2, co !== null ? `${Math.round(co)} ppm` : '–', LEVELS.co2(co), 'mdi:molecule-co2', 'CO₂']] : [])];
     const cv = (r.covers || []).length ? this._coversPill(r.covers.map(([id]) => id)) : '';
     const mp = r.media.filter(([id]) => !TVISH(id, this._hass.states[id])).filter(([id]) => { const m = st(id); return m && (m.state === 'playing' || (m.state === 'paused' && Date.now() - ms(m.last_changed) < 18e5)); }).map(([id, n]) => { const m = st(id), t = [m.attributes.media_artist, m.attributes.media_title].filter(Boolean).join(' - ');
-      return `<button class="rt-v mp" aria-label="${esc(n)}${t ? `: ${esc(t)}` : ''}" title="${esc(n)}${t ? ` · ${esc(t)}` : ''}" ${this._a(() => this._more(id))}><ha-icon icon="${m.state === 'playing' ? 'mdi:play' : 'mdi:pause'}"></ha-icon><span class="ellip">${esc(t || n)}</span></button>`; }).join('');
-    const glance = `<section class="rtitle"><button class="back" aria-label="Back" ${this._a(back)}><ha-icon icon="mdi:chevron-left"></ha-icon></button><ha-icon class="rt-ico" icon="${a.icon}" style="color:${a.color}"></ha-icon><div class="grow min0"><div class="h1 ellip">${esc(a.name)}</div><div class="muted small ellip">${esc(this._say(tv, hu, a.co2 ? co : null))}${a.temp ? ` · updated ${rel(this._st(a.temp)?.last_reported || this._st(a.temp)?.last_updated)}` : ''}</div></div>
+      return `<button class="rt-v mp" aria-label="${esc(n)}${t ? `: ${esc(t)}` : ''}" title="${esc(n)}${t ? ` · ${esc(t)}` : ''}" ${this._a(() => this._more(id))}><ha-icon icon="${m.state === 'playing' ? 'mdi:play' : 'mdi:pause'}"></ha-icon><span class="ellip mq"><span>${esc(t || n)}</span></span></button>`; }).join('');
+    const back = () => { if (PUSHED) { PUSHED = false; history.back(); } else this._nav(link('home'), true); };
+    const glance = `<section class="rtitle">${this._bareHeader() ? `<button class="back" aria-label="Back" ${this._a(back)}><ha-icon icon="mdi:chevron-left"></ha-icon></button>` : ''}<ha-icon class="rt-ico" icon="${a.icon}" style="color:${a.color}"></ha-icon><div class="grow min0"><div class="h1 ellip">${esc(a.name)}</div></div>
       <div class="rt-vals">${mp}${vals.map(([id, v, l, ic, nm]) => `<button class="rt-v" aria-label="${nm} ${v}" title="${nm} · hold for history" ${this._a(() => this._more(id))} data-hold="${this._act(() => this._hist([id]))}"><ha-icon icon="${ic}"></ha-icon><span class="mono" style="color:${l && l.tone !== 'ok' ? `color-mix(in oklab,${l.color},var(--text) var(--tm))` : 'inherit'}">${v}</span></button>`).join('')}${cv}</div></section>`;
     return `${glance}
       ${(() => {
@@ -1190,7 +1189,13 @@ class SpacefoxDashboardCard extends HTMLElement {
     morph(this._wrap, t.content.firstElementChild);
     if (this._countPending) { this._countPending = false; this._countUp(); }
     this.shadowRoot.querySelectorAll('input[type=range]').forEach((r) => this._fill(r));
-    this.shadowRoot.querySelectorAll('[data-a]:not(button)').forEach((el) => { el.setAttribute('role', 'button'); el.tabIndex = 0; });
+    this.shadowRoot.querySelectorAll('[data-a]:not(button):not(.sheet-bg)').forEach((el) => { el.setAttribute('role', 'button'); el.tabIndex = 0; });
+    // An open sheet is modal: the page behind it takes no focus or taps and does not scroll (the next render clears inert).
+    // A song title too long for its pill scrolls to its end and back; the distance is re-measured each render.
+    for (const m of this.shadowRoot.querySelectorAll('.mq')) { const d = m.firstElementChild.scrollWidth - m.clientWidth; const on = d > 4; m.classList.toggle('run', on); if (on) { m.style.setProperty('--mq', `-${d}px`); m.style.setProperty('--mqt', `${Math.max(6, d / 25 + 4)}s`); } }
+    const modal = !!this._sheet && p === 'home';
+    if (modal) for (const el of this._wrap.children) if (!el.querySelector('.sheet')) el.inert = true;
+    if (modal !== !!this._locked) { this._locked = modal; if (modal) document.documentElement.style.overflow = 'hidden'; else document.documentElement.style.removeProperty('overflow'); }
     this.shadowRoot.querySelectorAll('[data-k]').forEach((ph) => { const el = this._cards.get(ph.dataset.k); if (el && el.parentNode !== ph) ph.replaceChildren(el); });
     for (const id of this._watch) this._prev[id] = this._hass.states[id];
     if (SCROLL && SCROLL.page === p) { const k = SCROLL.key; SCROLL = null; setTimeout(() => this._jump(k), 200); }
@@ -1205,9 +1210,9 @@ class SpacefoxDashboardCard extends HTMLElement {
 }
 
 const CSS = `
-/* Tokens. Four type sizes (title, heading, body, detail), one gap, two radii. Neutral grey surfaces, pastel accents.
+/* Tokens. Three type sizes (title, text, info), one gap, two radii. Neutral grey surfaces, pastel accents.
    Every colour is a token: the light theme overrides tokens only. Contrast checked (WCAG): text 4.5:1, marks 3:1, both themes. */
-:host{display:block;background:var(--bg);min-height:calc(100vh - var(--header-height, 56px));-webkit-tap-highlight-color:transparent;color-scheme:dark;--fs-t:19px;--fs-h:14px;--fs-b:14px;--fs-s:12px;--gap:12px;--r:20px;--r2:14px;
+:host{display:block;container:sf/inline-size;background:var(--bg);min-height:calc(100vh - var(--header-height, 56px));min-height:calc(100dvh - var(--header-height, 56px));-webkit-tap-highlight-color:transparent;color-scheme:dark;--fs-t:19px;--fs-b:14px;--fs-s:12px;--hi:#f4f5f6;--shade:#0e0f10;--gap:12px;--r:20px;--r2:14px;
   --bg:#0e0f10;--panel:#232528;--panel2:#2c2f33;--panel3:#373a3f;--line:#3a3d42;--text:#e8e8e8;--muted:#aeb0b3;--faint:#95989c;--on:#18191b;
   --accent:#ffb59e;--bad:#f39097;--mid:#e4b572;--lamp:#e8d58a;--p-work:#57d1e3;--p-away:#cfbaa3;--prev:#7a7e84;--rc:var(--accent);
   --c-1:#c3b0fd;--tm:0%;--c-2:#63d5be;--c-3:#7fc5ff;--c-4:#eea2d4;--scrim:rgba(0,0,0,.55);
@@ -1229,10 +1234,10 @@ button{all:unset;cursor:pointer;box-sizing:border-box}
 button,[role=button]{transition:transform .15s,background .2s,color .2s,filter .2s}
 
 /* Page and cards */
-.wrap{min-height:100vh;padding:24px 24px 110px;display:flex;flex-direction:column;gap:var(--gap);font-variant-numeric:tabular-nums;
+.wrap{padding:24px 24px 110px;display:flex;flex-direction:column;gap:var(--gap);font-variant-numeric:tabular-nums;
   background:var(--bg)}
 .panel{background:var(--panel);border-radius:var(--r);padding:18px;position:relative;overflow:hidden;display:block;min-width:0;container-type:inline-size}
-.panel.dev{padding:14px}.stack.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}.stack.pair>:last-child:nth-child(odd){grid-column:1/-1}
+.stack.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}.stack.pair>:last-child:nth-child(odd){grid-column:1/-1}
 @container (max-width:520px){.stack.pair{grid-template-columns:1fr}}
 .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap)}.cols.sec{align-items:stretch}.cols.sec>.panel{display:flex;flex-direction:column}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap)}
@@ -1242,16 +1247,16 @@ button,[role=button]{transition:transform .15s,background .2s,color .2s,filter .
 
 /* Type */
 h1{font-weight:600;font-size:var(--fs-t);line-height:1.3;margin:0 0 16px}
-.h1{font-size:var(--fs-t);font-weight:600}.h2{font-size:var(--fs-h);font-weight:600}.h3{font-size:var(--fs-b);font-weight:600}
+.h1{font-size:var(--fs-t);font-weight:600}.h2{font-size:var(--fs-b);font-weight:600}.h3{font-size:var(--fs-b);font-weight:600}
 .eyebrow{font-size:var(--fs-s);color:var(--muted);margin-bottom:6px}
-.muted{color:var(--muted)}.small,.tiny{font-size:var(--fs-s)}.big{font-size:var(--fs-t)}.pad{margin-top:12px}
+.muted{color:var(--muted)}.small,.tiny{font-size:var(--fs-s)}.pad{margin-top:12px}
 .mono{font-weight:400}
 .ellip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.min0{min-width:0}.grow{flex:1;min-width:0}
 
 /* Card titles: coloured icon inline, no background */
 .head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
 .hico{--mdc-icon-size:22px;flex:none}
-.rname{display:flex;align-items:center;gap:10px;font-size:var(--fs-h);font-weight:600;min-width:0}.rname ha-icon{--mdc-icon-size:22px;color:var(--c);flex:none}
+.rname{display:flex;align-items:center;gap:10px;font-size:var(--fs-b);font-weight:600;min-width:0}.rname ha-icon{--mdc-icon-size:22px;color:var(--c);flex:none}
 .room-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.room-head .sub{margin:4px 0 0 32px}
 
 /* Glance strip: tonal tiles, coloured by tone; neutral tiles take the page colour on the icon */
@@ -1269,7 +1274,7 @@ h1{font-weight:600;font-size:var(--fs-t);line-height:1.3;margin:0 0 16px}
 .hhero{display:grid;grid-template-columns:minmax(0,1fr) repeat(2,minmax(200px,260px));align-items:stretch;gap:8px;padding:14px 18px}.hh-l{align-self:center;grid-row:span 2}
 .hh-l{min-width:0}.hh-l .h2{margin-top:2px;font-size:var(--fs-t)}
 .now{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-.season.one{white-space:normal;flex-wrap:wrap;gap:2px 16px}.info{display:inline-grid;place-items:center;width:18px;height:18px;margin-left:8px;border:1px solid var(--line);border-radius:50%;font-size:var(--fs-s);font-weight:600;line-height:1;color:var(--muted);vertical-align:middle;cursor:help}.info:hover,.info:focus-visible{color:var(--text);border-color:var(--muted)}.cband{fill:var(--good);fill-opacity:.06}.dwsup{display:grid;grid-template-columns:1fr 1fr;gap:8px}.dws{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:var(--panel2);text-align:left}.dws ha-icon{--mdc-icon-size:18px;color:var(--muted)}.dws .h3{flex:1}.dws.warn,.dws.warn ha-icon{color:color-mix(in oklab,var(--mid),var(--text) var(--tm))}.dws:hover{background:var(--panel3)}.rt-v.mp{max-width:240px;font-size:var(--fs-b)}.rt-v.mp ha-icon{--mdc-icon-size:18px;color:var(--muted)}.dwh{display:grid;grid-template-columns:1fr 1fr;gap:12px}.dwstrip{display:flex;justify-content:space-between;gap:4px;margin-top:14px}.dwd{display:flex;flex-direction:column;align-items:center;gap:4px;flex:1}.dwd i{width:12px;height:12px;border-radius:50%;background:var(--panel3)}.dwd.on i{background:var(--c-kitchen)}.dwd b{font-weight:400;font-size:var(--fs-s);color:var(--muted)}.onnow .nchip{color:var(--text)}.onnow .nchip ha-icon{color:var(--muted)}.dwfacts{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:14px;color:var(--muted);font-size:var(--fs-s)}.dwfacts span{display:inline-flex;align-items:center;gap:6px}.dwfacts ha-icon{--mdc-icon-size:16px}.dwdue{display:grid;grid-template-columns:1fr 1fr;gap:8px}.hstat{display:flex;align-items:center;gap:8px;margin-top:6px;color:var(--muted);font-size:var(--fs-b);text-align:left}.hstat i{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}.hstat.off{color:color-mix(in oklab,var(--bad),var(--text) var(--tm))}.hstat.off i{background:var(--bad)}.hstat:hover{color:var(--text)}
+.season.one{white-space:normal;flex-wrap:wrap;gap:2px 16px}.info{display:inline-grid;place-items:center;width:18px;height:18px;margin-left:8px;border:1px solid var(--line);border-radius:50%;font-size:var(--fs-s);font-weight:600;line-height:1;color:var(--muted);vertical-align:middle;cursor:help}.info:hover,.info:focus-visible{color:var(--text);border-color:var(--muted)}.cband{fill:var(--good);fill-opacity:.06}.dwsup{display:grid;grid-template-columns:1fr 1fr;gap:8px}.dws{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:var(--panel2);text-align:left}.dws ha-icon{--mdc-icon-size:18px;color:var(--muted)}.dws .h3{flex:1}.dws.warn,.dws.warn ha-icon{color:color-mix(in oklab,var(--mid),var(--text) var(--tm))}.dws:hover{background:var(--panel3)}.rt-v.mp{max-width:240px;font-size:var(--fs-b)}.rt-v.mp ha-icon{--mdc-icon-size:18px;color:var(--muted)}.dwh{display:grid;grid-template-columns:1fr 1fr;gap:12px}.dwstrip{display:flex;justify-content:space-between;gap:4px;margin-top:14px}.dwd{display:flex;flex-direction:column;align-items:center;gap:4px;flex:1}.dwd i{width:12px;height:12px;border-radius:50%;background:var(--panel3)}.dwd.on i{background:var(--c-kitchen)}.dwd b{font-weight:400;font-size:var(--fs-s);color:var(--muted)}.onnow .nchip{color:var(--text)}.onnow .nchip ha-icon{color:var(--muted)}.dwfacts{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:14px;color:var(--muted);font-size:var(--fs-s)}.dwfacts span{display:inline-flex;align-items:center;gap:6px}.dwfacts ha-icon{--mdc-icon-size:16px}.dwdue{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .cring{width:44px;height:44px;flex:none}.cr-t,.cr-a{fill:none;stroke-width:4}.cr-t{stroke:var(--panel3)}.cr-a{stroke-linecap:round}.cring ha-icon{--mdc-icon-size:24px;display:block}.nchip{--t:var(--muted);display:flex;align-items:center;gap:6px;min-height:36px;padding:5px 12px 5px 9px;border-radius:999px;background:var(--panel2);font-size:var(--fs-s)}
 .nchip ha-icon{--mdc-icon-size:16px;color:var(--t)}.nchip.ok{--t:var(--good)}.nchip.mid{--t:var(--mid)}.nchip.bad{--t:var(--bad)}
 .hh-i{--t:var(--muted);display:flex;align-items:center;gap:12px;text-align:left;padding:10px 16px;border-radius:var(--r2);min-width:0;background:var(--panel2)}
@@ -1285,11 +1290,10 @@ h1{font-weight:600;font-size:var(--fs-t);line-height:1.3;margin:0 0 16px}
 .lamp i{width:9px;height:9px;border-radius:50%;background:var(--faint)}.lamp small{font-size:var(--fs-s);opacity:.75}
 .lamp.on{color:var(--text)}.lamp.on i{background:var(--lamp)}
 .hbtns{display:flex;gap:8px;align-items:center}
-.bar{height:4px;background:var(--panel3);border-radius:4px;margin:12px 0 16px;width:60%}.bar div{height:100%;background:var(--mid);border-radius:4px}
 
 /* Sensors */
 .sroom{display:flex;flex-direction:column}
-.sr-vals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0 14px}
+.sr-vals{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));gap:6px;margin:12px 0 14px}
 .meter{display:flex;flex-direction:column;align-items:flex-start}
 .sr-mid{font-size:var(--fs-t);line-height:1;font-weight:400}.sr-mid small{font-size:var(--fs-b);color:var(--muted);margin-left:2px}
 .lvl{display:inline-block;font-size:var(--fs-s);padding:2px 8px;border-radius:999px;margin-top:6px;background:var(--panel2);color:var(--muted);white-space:nowrap}
@@ -1328,7 +1332,7 @@ h1{font-weight:600;font-size:var(--fs-t);line-height:1.3;margin:0 0 16px}
 .stack{display:flex;flex-direction:column;gap:8px;min-width:0}
 .split{display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:center}
 .stat{display:flex;gap:10px;align-items:center;min-width:0}
-.ring{position:relative;display:grid;place-items:center;flex:none}.ring svg{position:absolute;inset:0}.ring .track{fill:none;stroke-width:6}.ring .arc{fill:none;stroke-linecap:round;stroke-dasharray:var(--da);transition:stroke-dasharray .6s var(--ease)}
+.ring{position:relative;display:grid;place-items:center;flex:none}.ring svg{position:absolute;inset:0}
 .ring-in{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center}
 .note{display:flex;gap:12px;align-items:center;background:var(--panel2);border-radius:var(--r2);padding:10px 14px;font-size:var(--fs-s);max-width:320px;margin-bottom:8px}
 .note ha-icon{--mdc-icon-size:18px;color:var(--accent);flex:none}.note.warn{max-width:none}.note.warn ha-icon{color:var(--bad)}
@@ -1357,9 +1361,9 @@ select{background:var(--panel3);color:var(--text);border:0;border-radius:12px;pa
 .dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}.dot.live{background:var(--bad)}.dot.accent{background:var(--muted)}
 
 /* Cameras */
-.camwrap{position:relative;border-radius:16px;overflow:hidden;background:#0e0f10;min-height:120px}.camslot{display:block}
-.cam-tag{position:absolute;left:12px;top:12px;display:flex;gap:6px;align-items:center;font-size:var(--fs-s);background:rgba(0,0,0,.6);padding:5px 10px;border-radius:999px}
-.cam-open{position:absolute;right:10px;top:10px;width:32px;height:32px;border-radius:50%;background:rgba(0,0,0,.6);display:grid;place-items:center}.cam-open ha-icon{--mdc-icon-size:16px}
+.camwrap{position:relative;border-radius:16px;overflow:hidden;background:var(--shade);min-height:120px}.camslot{display:block}
+.cam-tag{position:absolute;left:12px;top:12px;display:flex;gap:6px;align-items:center;font-size:var(--fs-s);background:color-mix(in srgb,var(--shade) 65%,transparent);padding:5px 10px;border-radius:999px}
+.cam-open{position:absolute;right:10px;top:10px;width:32px;height:32px;border-radius:50%;background:color-mix(in srgb,var(--shade) 65%,transparent);display:grid;place-items:center}.cam-open ha-icon{--mdc-icon-size:16px}
 
 /* Charts */
 .spark{margin-top:6px}.spark svg{width:100%;height:64px;display:block}.sroom .spark svg{height:auto}
@@ -1387,11 +1391,8 @@ select{background:var(--panel3);color:var(--text);border:0;border-radius:12px;pa
 .nav{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:4px;background:var(--panel2);border-radius:999px;padding:6px;z-index:5;max-width:calc(100vw - 24px);box-shadow:var(--shadow-nav)}
 .nav button{display:flex;gap:6px;align-items:center;padding:9px 14px;border-radius:999px;font-size:var(--fs-s);color:var(--muted);white-space:nowrap}.nav ha-icon{--mdc-icon-size:18px}
 .nav>button.active,.nav-rooms>button.active{color:var(--on);background:var(--rc)}.nav>button.active>ha-icon,.nav-rooms>button.active>ha-icon{color:var(--on)}.nav button:focus-visible{outline-offset:-2px}
-.nav-rooms{position:relative;display:flex}.nr-short{display:none}.nav-rooms>button.open{color:var(--text)}
+.nav-rooms{position:relative;display:flex}.nr-short{display:none}
 
-.nav-rooms .pop{position:absolute;bottom:calc(100% + 12px);left:50%;translate:-50% 0;display:flex;flex-direction:column;gap:2px;padding:6px;background:var(--panel2);border-radius:18px;box-shadow:var(--shadow-pop);opacity:0;translate:-50% 8px;visibility:hidden;pointer-events:none;transition:opacity .16s,translate .16s,visibility 0s .16s}
-.nav-rooms .pop.open{opacity:1;translate:-50% 0;visibility:visible;pointer-events:auto;transition:opacity .16s,translate .16s}
-.nav-rooms .pop button{padding:9px 14px;border-radius:12px;min-width:150px}.nav-rooms .pop button.active{background:var(--panel3);color:var(--text)}.nav-rooms .pop button.active>ha-icon{color:inherit}
 
 /* Interaction */
 .gx,.panel,.chip,.lamp,.hh-i,.nav button,.mini-btns button,.seg>*,.sw,.cta{transition:background .2s,color .2s,filter .2s,transform .2s}
@@ -1409,7 +1410,7 @@ button,[data-a],input{touch-action:manipulation}.sheet{overscroll-behavior:conta
 @keyframes sfRise{from{opacity:0;translate:0 20px}}@keyframes sfPop{from{opacity:0;scale:.4}}@keyframes sfDash{from{stroke-dasharray:var(--d0)}}
 .enter .panel,.enter .gx,.enter .note{animation:sfRise .9s var(--ease) both}
 .enter :is(.panel,.gx):nth-child(2){animation-delay:.1s}.enter :is(.panel,.gx):nth-child(3){animation-delay:.2s}.enter :is(.panel,.gx):nth-child(4){animation-delay:.3s}.enter :is(.panel,.gx):nth-child(5){animation-delay:.4s}.enter :is(.panel,.gx):nth-child(n+6){animation-delay:.5s}
-.enter .ring .arc,.enter .g-fill{animation:sfDash 1.8s var(--ease) .3s both}
+
 .anim .arc .ap svg{animation:sfReveal 1.6s cubic-bezier(.2,.8,.2,1) both}.anim .arc .sun{animation:sfPop .6s var(--ease) .9s both}.anim .arc .dt{animation:sfPop .6s var(--ease) var(--pd,.9s) both}
 @keyframes sfReveal{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
 @keyframes sfGrow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
@@ -1417,14 +1418,12 @@ button,[data-a],input{touch-action:manipulation}.sheet{overscroll-behavior:conta
 .anim .spark svg,.anim .chart:not(.bars) svg{animation:sfReveal 1.6s cubic-bezier(.2,.8,.2,1) both}
 .anim .bars rect,.anim .bars .stk{transform-box:fill-box;transform-origin:50% 100%;animation:sfGrow 1s cubic-bezier(.2,.8,.2,1) both}
 .anim .bars .bubble,.anim .gl-v{animation:sfFade .9s ease-out both}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-
 /* Responsive */
 @container (max-width:380px){.row{flex-wrap:wrap}.row .mini{order:9;flex:1 1 100%;width:auto}}
 @container (max-width:560px){.grid-checks{grid-template-columns:1fr 1fr}}
 @container (max-width:420px){.check{padding:10px;gap:8px}.check>*{min-width:0}}
-@media (max-width:1150px){.rooms{grid-template-columns:1fr 1fr}.cols{grid-template-columns:1fr}.nav-rooms .pop button{font-size:var(--fs-b)}}
-@media (max-width:700px){
+@container sf (max-width:1150px){.rooms{grid-template-columns:1fr 1fr}.cols{grid-template-columns:1fr}}
+@container sf (max-width:700px){
   .wrap{padding:12px 12px 96px}.panel{padding:16px}
   .glance{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible}.glance>.gx:last-child:nth-child(odd){grid-column:span 2}
   .gx{min-width:0;padding:10px 12px;gap:8px;align-items:flex-start}.gx .gl-ico,.gx-spark{display:none}.glance .gl-l{white-space:normal;line-height:1.3;overflow:visible}
@@ -1440,15 +1439,14 @@ button,[data-a],input{touch-action:manipulation}.sheet{overscroll-behavior:conta
 
 /* v96: Home headline, lights sheet, next row, room light chips, cameras on Security, climate extras, system logs */
 .hh-l .who{display:flex;align-items:center;gap:6px}.pp{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:var(--fs-s);border:1px solid var(--line);color:var(--muted)}
-.pp.in{background:color-mix(in srgb,var(--accent) 30%,var(--panel2));border-color:transparent;color:var(--text)}.pw{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px 0 2px;border-radius:999px;background:var(--panel2);font-size:var(--fs-s);color:var(--muted)}.pw ha-icon{--mdc-icon-size:14px}.pw.in ha-icon{color:var(--good)}.pw.in .pp{background:color-mix(in srgb,var(--good) 30%,var(--panel2));border-color:transparent;color:var(--text)}.pw.out{color:var(--text)}.pw.out ha-icon{color:var(--moon)}
+.pw{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px 0 2px;border-radius:999px;background:var(--panel2);font-size:var(--fs-s);color:var(--muted)}.pw ha-icon{--mdc-icon-size:14px}
 .hl{display:block;margin-top:6px;font-size:var(--fs-t)}.hl.bad{color:color-mix(in oklab,var(--bad),var(--text) var(--tm))}.hl.mid{color:color-mix(in oklab,var(--mid),var(--text) var(--tm))}
 .lsheet{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px}.lsheet .cta{margin:0}
 .camoff{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;aspect-ratio:16/9;background:var(--panel2);border-radius:16px}
 .camoff ha-icon{--mdc-icon-size:36px;color:var(--accent)}
-.camcell{position:relative}.cam-stop{position:absolute;right:48px;top:10px;width:32px;height:32px;border-radius:50%;background:rgba(0,0,0,.6);display:grid;place-items:center;z-index:2}.cam-stop ha-icon{--mdc-icon-size:16px}
+.camcell{position:relative}.cam-stop{position:absolute;right:48px;top:10px;width:32px;height:32px;border-radius:50%;background:color-mix(in srgb,var(--shade) 65%,transparent);display:grid;place-items:center;z-index:2}.cam-stop ha-icon{--mdc-icon-size:16px}
 .ref{stroke:var(--text);stroke-opacity:.35;stroke-dasharray:4 4;vector-effect:non-scaling-stroke}.reflbl{position:absolute;right:4px;transform:translateY(-115%);font-size:var(--fs-s);color:var(--faint);pointer-events:none}
 
-.grid-checks.tonight{grid-template-columns:repeat(3,minmax(0,1fr))}@container (max-width:700px){.grid-checks.tonight{grid-template-columns:1fr}}
 .logrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:8px 0;border-top:1px solid var(--line)}.logrow:first-child{border-top:0}.logrow .tiny{grid-column:1/-1}
 
 /* v99 */
@@ -1458,7 +1456,7 @@ button,[data-a],input{touch-action:manipulation}.sheet{overscroll-behavior:conta
 .wx .rays,.wx .cloud,.wx .drop,.wx .flake,.wx .bolt,.wx .star,.wx .fogl,.wx .gust{animation-iteration-count:2}
 
 /* v100: press feedback, hover only on hover devices, 44 px touch targets, pending state */
-@media (hover:hover){.lg:hover{background:var(--panel2)}.click:hover{background:var(--hover)}.nchip:hover{filter:brightness(1.12)}button.panel:hover,button.gx:hover,.chip:hover,.lamp:hover,.pill-btn:hover,.mini-btns button:hover,.btn-x:hover,.hh-i:hover,.cta:hover,.seg>:hover{filter:brightness(1.12)}.nav button:hover{background:var(--panel3)}.nav button.active:hover{background:var(--rc)}.room:hover{transform:translateY(-2px)}.rsw:hover,.fchip:hover{filter:brightness(1.15)}.camoff:hover{filter:brightness(1.12)}}
+@media (hover:hover){.lg:hover{background:var(--panel2)}.click:hover{background:var(--hover)}.nchip:hover{filter:brightness(1.12)}button.panel:hover,button.gx:hover,.chip:hover,.lamp:hover,.mini-btns button:hover,.hh-i:hover,.cta:hover,.seg>:hover{filter:brightness(1.12)}.nav button:hover{background:var(--panel3)}.nav button.active:hover{background:var(--rc)}.room:hover{transform:translateY(-2px)}.rsw:hover,.fchip:hover{filter:brightness(1.15)}.camoff:hover{filter:brightness(1.12)}}
 button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms}.room:has(>.rlink:active){transform:scale(.985)}.rlink:active{transform:none}
 .chip,.lamp,.nchip,.lg,.fchip,.seg>*{position:relative}
 .chip::before,.lamp::before,.nchip::before,.lg::before,.fchip::before,.seg>::before{content:"";position:absolute;inset:-7px -2px}
@@ -1466,7 +1464,7 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 .pend,.sw.pend{opacity:.6;animation:sfPend 1.2s ease-in-out infinite alternate}
 
 /* v100 Home: equal room cards, room switch, chips, lights sheet slide, day arc */
-.rooms.home{align-items:stretch}.room-foot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:auto;padding-top:14px}
+.rooms.home{align-items:stretch}.room-foot{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:auto;padding-top:14px}
 .rname.dim ha-icon{color:var(--faint)}.rname ha-icon{transition:color .3s}
 .rsw{display:flex;align-items:center;gap:8px;min-height:44px;min-width:0;padding:0 10px 0 12px;border-radius:999px;background:var(--panel2);color:var(--muted);font-size:var(--fs-s)}
 .rsw>ha-icon{--mdc-icon-size:18px}.rsw.on>ha-icon{color:var(--lamp)}.rsw-l{color:var(--text)}.rsw .sw{margin-left:auto}.rsw .sw.on{background:var(--lamp)}
@@ -1479,86 +1477,79 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 .day{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:24px;align-items:center;padding:14px 18px}
 .arc{position:relative;padding-bottom:20px}.ap{position:relative;height:104px}.ap svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .arc .hz{stroke:var(--line);stroke-width:1;stroke-dasharray:3 4;vector-effect:non-scaling-stroke}
-.arc .night{fill:none;stroke:var(--line);stroke-width:1.5;vector-effect:non-scaling-stroke}.arc .sunp{fill:none;stroke:var(--faint);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.arc .night{fill:none;stroke:var(--line);stroke-width:1.5;vector-effect:non-scaling-stroke}
 .arc .sun,.arc .dt{position:absolute;transform:translate(-50%,-50%)}
 .arc .sun{width:12px;height:12px;border-radius:50%;background:var(--faint);box-shadow:0 0 0 3px var(--panel);z-index:2}.arc .sun.up{background:var(--accent)}
 .arc .dt{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--panel2);box-shadow:0 0 0 2px var(--panel);color:var(--text)}.arc .dt ha-icon{--mdc-icon-size:15px;display:flex;width:var(--mdc-icon-size);height:var(--mdc-icon-size)}.arc .dt{padding:0;line-height:0;z-index:3}
 .arc .dl{position:absolute;bottom:0;transform:translateX(-50%);font-size:var(--fs-s);color:var(--faint)}
 .coming{display:flex;flex-direction:column;gap:8px;min-width:0}.coming .eyebrow{margin:0}
 .cu{display:flex;align-items:center;gap:8px;min-width:0}.cu b{font-weight:400;min-width:44px}.cu ha-icon{--mdc-icon-size:16px;color:var(--muted);flex:none}.cu .small{margin-left:auto;flex:none}
-@media (max-width:1400px){.rooms.home{grid-template-columns:1fr 1fr}}
-@media (max-width:1150px){.hhero{grid-template-columns:1fr 1fr}.hh-l{grid-column:span 2;grid-row:auto}}
-@media (max-width:700px){.lsheet{flex-direction:column;align-items:stretch}.day{grid-template-columns:1fr;gap:12px;padding:14px}.ap{height:88px}
+@container sf (max-width:1400px){.rooms.home{grid-template-columns:1fr 1fr}}
+@container sf (max-width:1150px){.hhero{grid-template-columns:1fr 1fr}.hh-l{grid-column:span 2;grid-row:auto}}
+@container sf (max-width:700px){.lsheet{flex-direction:column;align-items:stretch}.day{grid-template-columns:1fr;gap:12px;padding:14px}.ap{height:88px}
   .room-foot{padding-top:10px;gap:6px;grid-template-columns:1fr}.rsw{padding:0 8px 0 10px;gap:6px}}
 
 /* v100 navigation and look */
 .hh-i>div>.small:last-child{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-@media (min-width:701px){.day{grid-template-columns:minmax(0,1fr) 300px}}
+@container sf (min-width:701px){.day{grid-template-columns:minmax(0,1fr) 300px}}
 .rtitle{display:flex;align-items:center;gap:10px;min-width:0;padding:2px 0}.rtitle .h1{line-height:1.2}
-.back{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--panel);flex:none}.back ha-icon{--mdc-icon-size:24px}
 .rt-ico{--mdc-icon-size:26px;flex:none}.rt-vals{display:flex;gap:6px;flex:none}
-.rt-v{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:999px;background:var(--panel);font-size:var(--fs-b)}.rt-v ha-icon{--mdc-icon-size:16px}.rt-v ha-icon{--mdc-icon-size:18px;color:var(--muted)}
+.rt-v{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:999px;background:var(--panel);font-size:var(--fs-b)}.rt-v ha-icon{--mdc-icon-size:18px;color:var(--muted)}
 .hero .head{margin-bottom:6px}.hero h1{margin:0 0 16px}.hero .cta{margin-top:auto}.cols>.hero{align-self:stretch}
 .stk rect{stroke:var(--panel);stroke-width:2}
 .panel>.camoff{width:100%}
 .head .chip,.hbtns .chip{padding:0 14px;height:36px;line-height:1;align-items:center}.head .seg{height:36px;box-sizing:border-box;align-items:stretch}.head .seg>*{display:flex;align-items:center;justify-content:center}
-@media (max-width:1150px){.nav button{flex-direction:column;gap:2px;padding:6px 10px;min-width:56px}.nav button>span{max-width:76px;overflow:hidden;text-overflow:ellipsis}}
-@media (max-width:700px){
+@container sf (max-width:1150px){.nav button{flex-direction:column;gap:2px;padding:6px 10px;min-width:56px}.nav button>span{max-width:76px;overflow:hidden;text-overflow:ellipsis}}
+@container sf (max-width:700px){
   .nav{left:12px;right:12px;transform:none;max-width:none;padding:4px;gap:2px;bottom:calc(10px + env(safe-area-inset-bottom))}
   .nav>button,.nav-rooms{flex:1 1 0;min-width:0}.nav-rooms>button{width:100%}.nav button{min-width:0;padding:6px 2px}.nav button>span{max-width:100%}.nr-full{display:none}.nr-short{display:inline}
   .wrap::after{content:"";position:fixed;left:0;right:0;bottom:0;height:96px;background:linear-gradient(transparent,var(--bg) 70%);pointer-events:none;z-index:4}
-  .masonry [data-p=lights]{order:1}.masonry [data-p=covers]{order:2}.masonry [data-p=media]{order:3}.masonry [data-p=fans]{order:4}.masonry [data-p=pets],.masonry [data-p=dw]{order:5}
-  .rtitle{flex-wrap:wrap}.rt-vals{width:100%}.rt-v{flex:1;justify-content:center;padding:0 6px;font-size:var(--fs-h)}.back{background:transparent;width:36px;margin-left:-8px}}
+  .masonry [data-p=lights]{order:1}.masonry [data-p=media]{order:3}.masonry [data-p=fans]{order:4}.masonry [data-p=pets],.masonry [data-p=dw]{order:5}
+  .rtitle{flex-wrap:wrap}.rt-vals{width:100%}.rt-v{flex:1;justify-content:center;padding:0 6px;font-size:var(--fs-b)}}
 
 /* v100 motion: sliding nav highlight, sized loading placeholders */
 .chart.empty.sk{height:226px;padding:0;border-radius:12px;background:var(--panel2);animation:sfFade .6s ease-out both}.chart.empty.sk.bars{height:118px}
 .spark.empty{height:auto;aspect-ratio:260/46}
-@media (max-width:700px){.chart.empty.sk{height:186px}}
+@container sf (max-width:700px){.chart.empty.sk{height:186px}}
 
 /* v101: arc with past events */
 .arc .nowl{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
 .arc .dt.past{width:20px;height:20px;background:var(--panel3);color:var(--muted)}.arc .dt.past ha-icon{--mdc-icon-size:12px}
 .arc .dl.now{color:var(--muted)}
-.ap{height:150px}@media (min-width:1600px){.day{grid-template-columns:minmax(0,1fr) 340px}}@media (max-width:700px){.ap{height:120px}.arc .lw{display:none}}
+.ap{height:150px}@container sf (min-width:1600px){.day{grid-template-columns:minmax(0,1fr) 340px}}@container sf (max-width:700px){.ap{height:120px}.arc .lw{display:none}}
 .rsw-l,.rsw-n{white-space:nowrap}@container (max-width:380px){.room-foot{grid-template-columns:1fr}}
 
 .sr-vals .rv-ico{--mdc-icon-size:18px;vertical-align:4px}
 .rooms:has(.sroom){align-items:stretch}
 .prices{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin:14px 0 6px}
-.price{display:flex;gap:10px;align-items:center;background:var(--panel2);border-radius:14px;padding:10px 12px}.price ha-icon{--mdc-icon-size:20px;flex:none}.price b{font-size:var(--fs-h);font-weight:600}
+.price{display:flex;gap:10px;align-items:center;background:var(--panel2);border-radius:14px;padding:10px 12px}.price ha-icon{--mdc-icon-size:20px;flex:none}.price b{font-size:var(--fs-b);font-weight:600}
 .cols.auto{align-items:stretch}.cols.auto>.panel{display:flex;flex-direction:column}.cols.auto>.panel:first-child>.stack{flex:1;justify-content:space-evenly}
 .orow{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:34px;padding:0 8px;margin:0 -8px;border-radius:10px;text-align:left}.orow>.ellip{min-width:0}
 @media (hover:hover){.runrow:hover,.orow:hover{background:var(--panel2)}}
 .timeline.scroll.fill{flex:1 1 auto;height:0;min-height:240px;max-height:none}
-@media (max-width:1150px){.timeline.scroll.fill{height:auto;max-height:400px}}
-@media (max-width:700px){.runrow{grid-template-columns:130px 1fr 30px}}
+@container sf (max-width:1150px){.timeline.scroll.fill{height:auto;max-height:400px}}
+@container sf (max-width:700px){.runrow{grid-template-columns:130px 1fr 30px}}
 
 /* v104 */
 @container (max-width:520px){.days:has(>span:nth-child(6))>span:nth-last-child(even):not(:first-child){display:none}}
 .arc .dt .pn{position:absolute;top:-6px;right:-6px;min-width:16px;height:16px;padding:0 3px;border-radius:8px;background:var(--panel3);color:var(--text);font-size:var(--fs-s);font-weight:600;line-height:16px;font-style:normal;text-align:center;box-shadow:0 0 0 2px var(--panel)}
-.h2,.rname{font-size:var(--fs-t)}h1,.big,.sr-mid{font-size:var(--fs-h)}.gl-v,.grid-checks .h3{font-size:var(--fs-h)}
+.h2,.rname{font-size:var(--fs-t)}h1,.sr-mid{font-size:var(--fs-b)}.gl-v,.grid-checks .h3{font-size:var(--fs-b)}
 @container (max-width:220px){.rname ha-icon{display:none}}
 @container (max-width:520px){.head:has(>.hbtns .seg){flex-wrap:wrap}.head:has(>.hbtns .seg)>.h2{flex:1 0 auto}.head:has(>.hbtns .seg)>.hbtns{order:3;flex:1 1 100%}.head:has(>.hbtns .seg)>.hbtns .seg{flex:1}.head{flex-wrap:wrap}.head>.muted.small{flex-basis:100%;padding-left:32px}}
 .hcnt{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 7px;margin-left:8px;border-radius:11px;background:var(--panel2);color:var(--muted);font-size:var(--fs-s);font-weight:600;vertical-align:middle;line-height:1}
 .eyebrow .hcnt{min-width:18px;height:18px;padding:0 5px;margin-left:6px}
 .vall{display:inline-flex;align-items:center;gap:2px;color:var(--muted);font-size:var(--fs-b);padding:4px 4px 4px 8px;border-radius:8px;white-space:nowrap}.vall ha-icon{--mdc-icon-size:18px}.vall:hover{color:var(--text);background:var(--hover)}
 .rems{display:flex;flex-direction:column;gap:6px}
-.coming .cu.rem{display:grid;grid-template-columns:auto 1fr;align-items:baseline;column-gap:8px;row-gap:2px;width:auto;margin:0;padding:8px 12px;border-radius:12px;background:var(--panel2);min-height:0}
-.cu.rem b{font-size:var(--fs-h);font-weight:600;min-width:0}.rem-d{justify-self:end}.rem-l{grid-column:1/-1;display:flex;gap:6px;align-items:center;color:var(--muted);font-size:var(--fs-s);min-width:0}.rem-l ha-icon{--mdc-icon-size:14px;flex:none}
 .dchip{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:8px;background:var(--panel2);color:var(--muted);font-size:var(--fs-s);font-weight:400;vertical-align:middle;line-height:1.4}
-.rbar-h{display:flex;justify-content:space-between;align-items:center;gap:8px}.cpill{padding:1px 8px;border-radius:999px;background:var(--panel2);color:var(--muted);font-size:var(--fs-s);white-space:nowrap}
-.hbars{display:flex;align-items:flex-end;gap:2px;height:46px;width:100%;margin-top:6px}.hbars i{flex:1;border-radius:3px;min-height:3px;background:color-mix(in srgb,var(--muted) 40%,transparent)}.hbars i.gap{background:none}.hbars.empty{align-items:center}
-.nights{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:8px}.night{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}.night .trk{width:100%;max-width:56px;height:96px;border-radius:10px;background:var(--panel2);display:flex;align-items:flex-end;overflow:hidden}.night .trk i{width:100%;border-radius:4px 4px 10px 10px;border-top:4px solid var(--c);background:linear-gradient(180deg,color-mix(in srgb,var(--c) 30%,transparent),color-mix(in srgb,var(--c) 6%,transparent))}.night{padding:6px 2px;border-radius:12px}.night:hover{background:var(--hover)}.night b{font-weight:600;font-size:var(--fs-b)}.night span{font-size:var(--fs-s);color:var(--muted)}
+.rbar-h{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.nights{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:8px}.night{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}.night .trk{width:100%;height:96px;border-radius:10px;background:var(--panel2);display:flex;align-items:flex-end;overflow:hidden}.night .trk i{width:100%;border-radius:4px 4px 10px 10px;border-top:4px solid var(--c);background:linear-gradient(180deg,color-mix(in srgb,var(--c) 30%,transparent),color-mix(in srgb,var(--c) 6%,transparent))}.night{padding:6px 2px;border-radius:12px}.night:hover{background:var(--hover)}.night b{font-weight:600;font-size:var(--fs-b)}.night span{font-size:var(--fs-s);color:var(--muted)}
 .chart.bars .tk.dlt{fill:var(--muted)}
-@keyframes sfUp{from{transform:scaleY(0)}}.anim :is(.hbars i,.night .trk i){transform-origin:bottom;animation:sfUp 1s var(--ease) both}
+@keyframes sfUp{from{transform:scaleY(0)}}.anim :is(.night .trk i){transform-origin:bottom;animation:sfUp 1s var(--ease) both}
 .gk{stroke:var(--panel3);stroke-width:2.4;stroke-linecap:round}.ring .gk{stroke-width:2.2}
 @keyframes sfTick{from{opacity:0}}.enter .gk.on{animation:sfTick .25s ease-out both;animation-delay:calc(.3s + var(--i) * 22ms)}
-.dstrips{display:flex;flex-direction:column;gap:10px;margin-top:16px;width:100%}.ds-h{display:flex;align-items:baseline;gap:6px}.ds-h b{font-size:var(--fs-b);font-weight:600}
-.ds-b{display:flex;align-items:flex-end;gap:2px;height:34px;margin-top:4px}.ds-b i{flex:1;max-width:6px;border-radius:2px;background:var(--c)}.ds-b i.none{background:var(--panel3)}
-.anim .ds-b i{transform-origin:bottom;animation:sfUp .8s var(--ease) both}
 .scl{position:relative;display:block;height:4px;border-radius:2px;background:var(--panel3);margin-top:8px;width:100%}.scl-b{position:absolute;top:0;bottom:0;border-radius:2px;background:color-mix(in srgb,var(--muted) 45%,transparent)}.scl i{position:absolute;top:-3px;width:3px;height:10px;margin-left:-1.5px;border-radius:2px;background:var(--text)}
 .meter{display:flex;flex-direction:column;align-items:stretch}.rsay{margin:2px 0 8px}
-.afoot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}.atile{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:8px;padding:10px 12px;border-radius:12px;background:var(--panel2)}.atile ha-icon{--mdc-icon-size:18px;color:var(--muted);grid-row:span 2}.atile b{font-size:var(--fs-h);font-weight:600}.atile span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.atile:hover{background:var(--panel3)}
+.afoot{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}.atile{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:8px;padding:10px 12px;border-radius:12px;background:var(--panel2)}.atile ha-icon{--mdc-icon-size:18px;color:var(--muted);grid-row:span 2}.atile b{font-size:var(--fs-b);font-weight:600}.atile span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.atile:hover{background:var(--panel3)}
 .grid2>.ehist{display:flex;flex-direction:column}.ehist>.chart{margin-top:auto}
 .season{display:flex;flex-wrap:wrap;gap:4px 24px;margin:-2px 0 10px;color:var(--muted)}.season b{font-weight:600;color:var(--text)}
 .bad-t{color:color-mix(in oklab,var(--bad),var(--text) var(--tm))}
@@ -1566,20 +1557,20 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 /* v105: one chart style everywhere */
 .spark.tall svg{height:150px}.spark.tall .sp-plot{margin-top:4px}
 .chart.lines.short svg{height:150px}
-.arc .sunp{stroke:var(--accent);stroke-width:1.8}.arc .arcl{fill:none;stroke-width:1.8;vector-effect:non-scaling-stroke}.arc .night{stroke:var(--faint);stroke-opacity:.6}
+.arc .arcl{fill:none;stroke-width:1.8;vector-effect:non-scaling-stroke}.arc .night{stroke:var(--faint);stroke-opacity:.6}
 .arc .gl,.spark .gl,.chart .gl{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke;opacity:.6}.arc .gl.dash{stroke-dasharray:2 4}
-@media (max-width:700px){.spark.tall svg{height:120px}.chart.lines.short svg{height:130px}}
+@container sf (max-width:700px){.spark.tall svg{height:120px}.chart.lines.short svg{height:130px}}
 
 .eh-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.8fr);gap:28px;margin-top:6px}.eh-grid>div{min-width:0}.eh-c{display:flex;flex-direction:column;gap:8px}.eh-c .prices{grid-template-columns:1fr;margin:4px 0}.eh-c .prices{flex:1;grid-auto-rows:1fr}.price{padding:12px 16px}.eh-a h1{text-align:center}.eh-b .ytable{margin-top:8px}
-@media (max-width:1150px){.eh-grid{grid-template-columns:1fr 1fr}.eh-c{grid-column:span 2}.eh-c .prices{grid-template-columns:1fr 1fr}}@media (max-width:700px){.eh-grid{grid-template-columns:1fr}.eh-c{grid-column:auto}.eh-c .prices{grid-template-columns:1fr}}
+@container sf (max-width:1150px){.eh-grid{grid-template-columns:1fr 1fr}.eh-c{grid-column:span 2}.eh-c .prices{grid-template-columns:1fr 1fr}}@container sf (max-width:700px){.eh-grid{grid-template-columns:1fr}.eh-c{grid-column:auto}.eh-c .prices{grid-template-columns:1fr}}
 .salarm{display:flex;flex-direction:column;gap:var(--gap)}.salarm .grid-checks{grid-template-columns:repeat(4,minmax(0,1fr));margin:0}
-@media (max-width:1150px){.salarm .grid-checks{grid-template-columns:1fr 1fr}}
+@container sf (max-width:1150px){.salarm .grid-checks{grid-template-columns:1fr 1fr}}
 .cam4{grid-template-columns:repeat(2,minmax(0,1fr))}.cam4>*{min-width:0;aspect-ratio:16/9;overflow:hidden;border-radius:16px}.cam4 .camslot,.cam4 .camwrap{height:100%;max-height:none;min-height:0}.cam4 .camoff{width:100%}
 /* v107: gauges, donut, joined timeline, rain ticks */
 .gauge{position:relative;flex:none}.gauge svg{width:100%;display:block;overflow:visible}
 .g-track,.g-band,.g-fill{fill:none;stroke-width:8;stroke-linecap:round}.g-track{stroke:var(--panel3)}.g-band{stroke:var(--faint);stroke-opacity:.35;stroke-linecap:butt}
 .g-tick{stroke:var(--muted);stroke-width:2;stroke-linecap:round}.g-dot{stroke:var(--panel);stroke-width:2.5}
-.g-in{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;text-align:center;line-height:1.25}.g-in b{font-size:var(--fs-h);font-weight:600}
+.g-in{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;text-align:center;line-height:1.25}.g-in b{font-size:var(--fs-b);font-weight:600}
 .viz2{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin:14px 0 4px}.eh-a{display:flex;flex-direction:column}.eh-a>.viz2{margin:auto 0;justify-content:space-around}.vz{display:flex;flex-direction:column;align-items:center;gap:6px;flex:1;min-width:150px;text-align:center}.vz .legend{justify-content:center;flex-wrap:wrap;gap:4px 12px}
 .vz .gauge .g-in{bottom:-4px}.vz{justify-content:flex-start}.vz .gauge{margin-bottom:6px}
 
@@ -1587,7 +1578,7 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 .timeline .ev:first-child::before{top:50%}.timeline .ev:last-child::before{bottom:50%}.timeline .ev .dot{position:relative;z-index:1;width:10px;height:10px;box-shadow:0 0 0 3px var(--panel)}
 /* v113: light theme (tokens above), theme toggle, motion */
 :host([data-theme=light]) .panel,:host([data-theme=light]) .gx{box-shadow:var(--elev)}
-:host([data-theme=light]) .nav,:host([data-theme=light]) .nav-rooms .pop{background:var(--panel)}
+:host([data-theme=light]) .nav{background:var(--panel)}
 :host([data-theme=light]) .nav>button.active,:host([data-theme=light]) .nav-rooms>button.active,:host([data-theme=light]) .nav button.active:hover{background:color-mix(in srgb,var(--rc) 22%,var(--panel));color:var(--text)}
 :host([data-theme=light]) .nav>button.active>ha-icon,:host([data-theme=light]) .nav-rooms>button.active>ha-icon{color:var(--rc)}
 :host([data-theme=light]) .wx #wxcloud stop:first-child{stop-color:#e6e9ee}:host([data-theme=light]) .wx #wxcloud stop:last-child{stop-color:#8d94a0}
@@ -1595,7 +1586,7 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 :host([data-theme=light]) .wx .star{fill:#7a8089}:host([data-theme=light]) .wx .flake{fill:#9aa3ae}:host([data-theme=light]) .wx .drop{fill:var(--blu)}
 :host([data-theme=light]) .wx .fogl{fill:#9aa1ab}:host([data-theme=light]) .wx ellipse{opacity:.12}
 @media (hover:hover){:host([data-theme=light]) :is(button.panel,button.gx,.chip,.lamp,.mini-btns button,.hh-i,.cta,.seg>:not(.sel),.rsw,.fchip,.camoff,.nchip):hover{filter:none;background-image:linear-gradient(var(--hover),var(--hover))}}
-.cam-tag,.cam-open,.cam-stop{color:#fff}
+.cam-tag,.cam-open,.cam-stop{color:var(--hi)}.wx .star{fill:var(--hi)}
 .thm{margin-left:2px;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:var(--muted);position:relative;flex:none;background:var(--panel2)}
 .thm ha-icon{--mdc-icon-size:18px}.thm::before{content:"";position:absolute;inset:-6px}
 @media (hover:hover){.thm:hover{color:var(--text)}}
@@ -1603,7 +1594,7 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 .sw:active::after{width:20px}.sw.on:active::after{transform:translateX(12px)}
 .lamp i{transition:background-color .2s}
 .g-fill,.g-band{stroke-dasharray:var(--da)}.g-fill{transition:stroke-dasharray .6s var(--ease)}
-@starting-style{.ring .arc,.g-fill{stroke-dasharray:var(--d0)}}
+
 @keyframes sfShimmer{from{background-position:150% 0}to{background-position:-50% 0}}
 .chart.empty.sk,.spark.empty.sk{background:linear-gradient(90deg,var(--panel2) 30%,var(--panel3) 50%,var(--panel2) 70%) 0 0/200% 100%;animation:sfShimmer 1.4s ease-in-out infinite}
 @keyframes sfPulse{0%,100%{opacity:1}50%{opacity:.35}}
@@ -1619,25 +1610,25 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 .chip.ibtn{width:36px;padding:0;justify-content:center}
 .chip.ibtn ha-icon{--mdc-icon-size:18px}
 .timeline .tday+.ev::before{top:50%}.timeline .ev:has(+.tday)::before{bottom:50%}
-.rtitle .rnow{margin:0;flex:0 1 auto;justify-content:flex-end}.rtitle .rnow .nchip{min-height:44px}
-@media (max-width:700px){.rtitle .rnow{order:3;width:100%;justify-content:flex-start}}
+.rtitle .rnow{margin:0;flex:0 1 auto;justify-content:flex-end}.rtitle .rnow .nchip{min-height:34px;font-size:var(--fs-b)}
+@container sf (max-width:700px){.rtitle .rnow{order:3;width:100%;justify-content:flex-start}}
 .hhero.has-np{grid-template-columns:minmax(0,1fr) repeat(2,minmax(190px,240px)) minmax(140px,170px)}
 .hh-np{grid-row:span 2;display:flex;flex-direction:column;justify-content:space-between;gap:10px;padding:12px;border-radius:var(--r2);background:var(--panel2);min-width:0}
 .np-info{display:flex;flex-direction:column;align-items:flex-start;gap:8px;text-align:left;min-width:0}.np-txt{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:100%}
 .np-art{width:48px;height:48px;border-radius:12px;overflow:hidden;display:grid;place-items:center;background:var(--panel3);color:var(--muted);flex:none}.np-art img{width:100%;height:100%;object-fit:cover}
 .np-t{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .np-ctl{justify-content:center;align-items:center;gap:10px}.np-more{width:auto!important;padding:0 8px;border-radius:999px!important;font-size:var(--fs-s);color:var(--muted)}
-@media (max-width:1150px){.hhero.has-np{grid-template-columns:1fr 1fr}.hh-np{grid-column:span 2;grid-row:auto;flex-direction:row;align-items:center}.np-info{flex-direction:row;align-items:center;flex:1}.np-ctl{flex:none;gap:6px}}
+@container sf (max-width:1150px){.hhero.has-np{grid-template-columns:1fr 1fr}.hh-np{grid-column:span 2;grid-row:auto;flex-direction:row;align-items:center}.np-info{flex-direction:row;align-items:center;flex:1}.np-ctl{flex:none;gap:6px}}
 /* v114: four-tile Home hero, sheets, tappable arc, Away confirm, mist switch, Energy header on phones */
 .nchip::before{inset:-4px -2px}
 .sheet-bg{position:fixed;inset:0;z-index:8;background:var(--scrim);animation:sfFadeIn .2s ease-out both}
-.sheet{position:fixed;z-index:9;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,calc(100vw - 24px));max-height:calc(100vh - 48px);overflow:auto;display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow-pop);animation:sfSheet .22s var(--ease) both}
+.sheet{position:fixed;z-index:9;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,calc(100vw - 24px));max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px);overflow:auto;display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow-pop);animation:sfSheet .22s var(--ease) both}
 .sheet .head{margin-bottom:0}.sheet>.camoff,.sheet>.camcell{width:100%}
 .sh-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.sh-foot .chip ha-icon{--mdc-icon-size:16px;margin-right:-4px}
 .grid-checks.two{grid-template-columns:1fr 1fr}
 .seg.big{font-size:var(--fs-b)}.seg.big>*{padding:12px 6px}.seg>.arm{background:color-mix(in srgb,var(--bad) 16%,var(--panel));color:color-mix(in oklab,var(--bad),var(--text) var(--tm))}
 @keyframes sfFadeIn{from{opacity:0}}@keyframes sfSheet{from{opacity:0;transform:translate(-50%,-47%)}}@keyframes sfSheetUp{from{opacity:0;transform:translateY(24px)}}
-@media (max-width:700px){.sheet{left:0;right:0;top:auto;bottom:0;transform:none;width:auto;max-height:85vh;border-radius:var(--r) var(--r) 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom));animation-name:sfSheetUp}}
+@container sf (max-width:700px){.sheet{left:0;right:0;top:auto;bottom:0;transform:none;width:auto;max-height:85vh;max-height:85dvh;border-radius:var(--r) var(--r) 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom));animation-name:sfSheetUp}}
 .arc button.dt{cursor:pointer}.arc button.dt::before{content:"";position:absolute;inset:-8px;border-radius:50%}.arc .dt:active{transform:translate(-50%,-50%) scale(.9)}
 .arc .dt::before{content:"";position:absolute;inset:-9px}div.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6px;min-height:28px}
 button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6px;min-height:28px;text-align:left}
@@ -1645,7 +1636,7 @@ button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6p
 @container (max-width:520px){:is(.ehero,.ehist) .head{flex-wrap:wrap}:is(.ehero,.ehist) .head .h2{flex:1 0 auto}:is(.ehero,.ehist) .head .hbtns{order:3;flex:1 1 100%}:is(.ehero,.ehist) .head .hbtns .seg{flex:1}}
 [data-p=att] .grid-checks{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
 
-@media (max-width:700px){
+@container sf (max-width:700px){
   .rt-vals{flex-wrap:wrap}.rt-v{min-height:32px;padding:0 10px;gap:4px;font-size:var(--fs-b);white-space:nowrap}.rt-v ha-icon{--mdc-icon-size:16px}
   .rt-v.mp{order:-1;flex:1 0 100%;max-width:none;justify-content:flex-start;padding:0 14px}
   .season.one{white-space:normal;flex-wrap:wrap;gap:2px 16px}
@@ -1661,7 +1652,7 @@ button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6p
 .pw.home{--pc:var(--good)}.pw.work{--pc:var(--p-work)}.pw.away{--pc:var(--p-away)}
 .hh-l .who{gap:8px;flex-wrap:wrap}.hh-l{display:flex;flex-direction:column;gap:10px;align-self:stretch;justify-content:center}.hh-l .now{margin:0}
 .nchip.lt>ha-icon:first-child{color:var(--lamp)}.nchip .chev{--mdc-icon-size:16px;color:var(--faint);transition:transform .25s}.nchip.lt[aria-expanded=true] .chev{transform:rotate(180deg)}
-@media (max-width:1150px){.hhero{grid-auto-flow:row;grid-template-rows:none}.hhero .hh-l{grid-row:auto}.hhero .hh-i.tall{grid-row:auto;grid-column:span 2;flex-direction:row;text-align:left;justify-content:flex-start;gap:12px}.hh-i.tall>div{align-items:flex-start}.hh-i.tall svg{width:44px;height:44px}}
+@container sf (max-width:1150px){.hhero{grid-auto-flow:row;grid-template-rows:none}.hhero .hh-l{grid-row:auto}.hhero .hh-i.tall{grid-row:auto;grid-column:span 2;flex-direction:row;text-align:left;justify-content:flex-start;gap:12px}.hh-i.tall>div{align-items:flex-start}.hh-i.tall svg{width:44px;height:44px}}
 
 .hhero:not(.has-np){grid-template-columns:minmax(0,1fr) minmax(190px,240px) minmax(140px,170px)}.hhero{padding:12px 14px}.hh-i.tall{padding:10px 8px;gap:2px}.hh-i.tall svg{margin:-6px 0 -4px}
 
@@ -1675,31 +1666,68 @@ button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6p
 
 .hh-l{position:relative}.hh-l .who{padding-right:40px}
 .nchip.ok{color:color-mix(in oklab,var(--good),var(--text) var(--tm))}.nchip.ok ha-icon{color:var(--good)}
-@media (max-width:1150px){.hhero .hh-i.wx.tall{grid-column:2;grid-row:span 2;flex-direction:column;text-align:center;justify-content:center;gap:2px}.hh-i.wx.tall>div{align-items:center}.hhero{grid-auto-flow:row dense}.hhero>.hh-i:not(.tall){grid-column:1}.hh-i.tall svg{width:56px;height:56px}}
-@media (max-width:700px){.pw{padding-right:10px}.pw.home .pw-w{display:none}}
+@container sf (max-width:1150px){.hhero .hh-i.wx.tall{grid-column:2;grid-row:span 2;flex-direction:column;text-align:center;justify-content:center;gap:2px}.hh-i.wx.tall>div{align-items:center}.hhero{grid-auto-flow:row dense}.hhero>.hh-i:not(.tall){grid-column:1}.hh-i.tall svg{width:56px;height:56px}}
+
 
 .hh-top{display:flex;align-items:center;gap:8px;min-height:32px}.hh-top>.now{flex:1;margin:0}.hh-top>.hl{flex:1}.hh-top>.thm{margin-left:auto;position:relative}
 .hh-l .who{padding-right:0}
-@media (min-width:1151px){.pw{height:38px;padding:0 14px 0 5px;gap:8px}.pw .pp{width:28px;height:28px}.pw ha-icon{--mdc-icon-size:18px}}
 
-@media (min-width:1151px){.hh-np{padding:10px;gap:6px}.hh-np .np-art{width:40px;height:40px;border-radius:10px}.hh-np .np-info{gap:6px}.hh-np .np-ctl button{width:34px;height:34px}.hh-i{padding:8px 12px}.hh-i.tall{padding:8px}.hh-i.tall svg{margin:-8px 0 -6px}.hhero{padding:10px 14px}}
+
+@container sf (min-width:1151px){.hh-np{padding:10px;gap:6px}.hh-np .np-art{width:40px;height:40px;border-radius:10px}.hh-np .np-info{gap:6px}.hh-np .np-ctl button{width:34px;height:34px}.hh-i{padding:8px 12px}.hh-i.tall{padding:8px}.hh-i.tall svg{margin:-8px 0 -6px}.hhero{padding:10px 14px}}
 
 .hh-top{flex-wrap:wrap}.hh-top>.now{flex:0 1 auto}.hh-top>.onnow{flex:1}.hh-l .issues{margin:0}
 .room{padding:12px 14px}.rm-vals{margin-top:6px}.room-foot{padding-top:8px}
 
 .pw-t,.pw-s{display:inline-flex;align-items:center;gap:6px}.pw-s{gap:4px}
-@media (min-width:1151px){.hh-l{justify-content:center;gap:14px}.hh-l .who{gap:10px;flex-wrap:nowrap}.hh-l .who .pw{flex:1 1 0;max-width:260px;min-width:0;padding:10px 14px 10px 10px}.hh-l .who .pp{width:40px;height:40px}.hh-l .pw-n{font-size:var(--fs-h);font-weight:600}
-.pw{height:auto;padding:8px 14px 8px 8px;gap:10px;border-radius:var(--r2);align-items:center}
-.pw .pp{width:34px;height:34px;font-size:var(--fs-b)}.pw-t{flex-direction:column;align-items:flex-start;gap:2px;line-height:1.2}
-.pw-s{font-size:var(--fs-s);color:var(--muted)}.pw-s ha-icon{--mdc-icon-size:14px}}
 
-@media (max-width:700px){.rm-vals{flex-wrap:nowrap;gap:7px;white-space:nowrap;overflow:hidden}.rm-vals>div{display:inline-flex;align-items:center;gap:2px;min-width:0}.rm-vals .rv-ico{--mdc-icon-size:14px;margin-right:1px}.rm-vals>div{gap:1px}.rm-vals .tiny{margin-left:0}.rooms.home .room{padding:12px 10px}.rooms.home{gap:8px}}
 
-@media (min-width:1151px){.hh-l{justify-content:flex-start;align-self:stretch}.hh-l .who{flex:1;align-items:stretch}
-.hh-l .who .pw{flex:0 1 150px;max-width:170px;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:6px;padding:10px}
-.hh-l .who .pw-t{align-items:center}.hh-l .who .pp{width:44px;height:44px}}
+@container sf (max-width:700px){.rm-vals{flex-wrap:nowrap;gap:7px;white-space:nowrap;overflow:hidden}.rm-vals>div{display:inline-flex;align-items:center;gap:2px;min-width:0}.rm-vals .rv-ico{--mdc-icon-size:14px;margin-right:1px}.rm-vals>div{gap:1px}.rm-vals .tiny{margin-left:0}.rooms.home .room{padding:12px 10px}.rooms.home{gap:8px}}
 
-@media (max-width:1150px){.hhero:not(.has-np){grid-template-columns:1fr 1fr}}
+
+
+@container sf (max-width:1150px){.hhero:not(.has-np){grid-template-columns:1fr 1fr}}
+.enter .g-fill{animation:sfDash 1.8s var(--ease) .3s both}
+@starting-style{.g-fill{stroke-dasharray:var(--d0)}}
+/* v173: landscape phones (short screens): icon-only nav, tighter page, lower day arc, sheets use the full height */
+@media (orientation:landscape) and (max-height:500px){
+  .wrap{padding:10px 16px 72px}.nav{bottom:calc(8px + env(safe-area-inset-bottom));padding:4px;gap:2px}
+  .nav button{flex-direction:row;gap:6px;padding:7px 12px;min-width:0}.nav button>span{display:none}.nav>button.active>span:not(.nr-short),.nav-rooms>button.active>.nr-full{display:inline}
+  .ap{height:96px}.sheet{max-height:calc(100dvh - 16px)}.wrap::after{display:none}}
+/* v174: people first, compact; status chips under them */
+.pw{height:36px;padding:0 12px 0 5px;white-space:nowrap;min-width:0;max-width:100%}.pw-t,.pw-s{min-width:0;overflow:hidden}.pw-w{overflow:hidden;text-overflow:ellipsis}.pw .pp{width:26px;height:26px}.pw-n{font-weight:600}
+.hh-l .who{flex-wrap:wrap;align-items:center;padding-right:40px}.hh-l .who>.thm{position:absolute;right:0;top:0}.hh-top:empty{display:none}
+/* v174: day arc pins label themselves inside the card (the browser's own tooltip drew outside it) */
+.arc .dt::after{content:attr(data-tip);position:absolute;left:calc(100% + 8px);bottom:-4px;white-space:pre;line-height:1.45;text-align:left;font-size:var(--fs-s);background:var(--inv);color:var(--on-inv);padding:5px 10px;border-radius:10px;box-shadow:var(--shadow-tip);opacity:0;pointer-events:none;transition:opacity .12s}
+.arc .dt.tb::after{bottom:auto;top:-4px}.arc .dt.tr::after{left:auto;right:calc(100% + 8px)}
+.arc .dt:focus-visible::after{opacity:1}.arc .dt:focus-visible,.arc .dt:hover{z-index:7}@media (hover:hover){.arc .dt:hover::after{opacity:1}}
+/* v174: Energy chart headers keep the picker beside the title; very narrow cards put it on its own row for both */
+.ehist .head{flex-wrap:nowrap}.ehist .head .h2{white-space:nowrap}
+@container (max-width:460px){.ehist .head .seg>*{padding:6px 7px}}
+@container (max-width:320px){.ehist .head{flex-wrap:wrap}.ehist .head .seg{order:3;flex:1 1 100%}}
+/* v174: landscape phones: the Home top card is one row (people, playing, alarm and door, weather) and the four rooms sit side by side */
+@media (orientation:landscape) and (max-height:500px){
+  .hhero.hhero{grid-auto-flow:column;grid-template-rows:auto auto;grid-template-columns:minmax(0,1fr) minmax(160px,210px) minmax(120px,150px)}
+  .hhero.hhero.has-np{grid-template-columns:minmax(220px,1fr) minmax(130px,170px) minmax(140px,190px) minmax(100px,130px)}
+  .hhero.hhero{padding:10px 12px}.pw{height:32px}.hh-l{gap:8px}.hh-top>*{white-space:nowrap}
+  .hhero.hhero>.hh-l,.hhero.hhero>.hh-np,.hhero.hhero>.hh-i.wx.tall{grid-column:auto;grid-row:1 / span 2}
+  .hhero.hhero>.hh-i:not(.tall){grid-column:auto}
+  .hhero.hhero>.hh-np{flex-direction:column;align-items:stretch}.hh-np .np-info{flex-direction:column;align-items:flex-start}.hh-np .np-ctl{justify-content:center}
+  .hhero.hhero>.hh-i.wx.tall{flex-direction:column;text-align:center;justify-content:center;gap:2px}.hh-i.wx.tall>div{align-items:center}
+  .rooms.home{grid-template-columns:repeat(4,minmax(0,1fr))}.rm-vals{flex-wrap:nowrap;gap:7px;white-space:nowrap;overflow:hidden}.rm-vals>div{display:inline-flex;align-items:center;gap:1px;min-width:0}.rm-vals .rv-ico{--mdc-icon-size:14px;margin-right:1px}
+  .hh-top{gap:6px}}
+/* v178: Rooms swaps the bar to the rooms in place */
+.nav.rooms-on>button{animation:sfNavIn .24s var(--ease) both;animation-delay:calc(var(--i,0) * 35ms)}.nav .nav-x{color:var(--muted)}
+@keyframes sfNavIn{from{opacity:0;translate:10px 0}}
+@container sf (max-width:700px){.nav.rooms-on>button{flex:1 1 0;min-width:0}}
+/* v182: long song titles scroll inside their pill */
+.mq.run{text-overflow:clip;-webkit-mask:linear-gradient(90deg,transparent,#000 8px,#000 calc(100% - 8px),transparent);mask:linear-gradient(90deg,transparent,#000 8px,#000 calc(100% - 8px),transparent)}
+.mq>span{display:inline-block}.mq.run>span{animation:sfMq var(--mqt,8s) ease-in-out infinite;padding:0 8px}
+@keyframes sfMq{0%,15%{transform:translateX(0)}50%,65%{transform:translateX(var(--mq))}100%{transform:translateX(0)}}
+@media (prefers-reduced-motion:reduce){.mq.run>span{animation:none}.mq.run{text-overflow:ellipsis;-webkit-mask:none;mask:none}}
+.np-t.mq{display:block;max-width:100%}
+/* v185: slimmer phone bar; in landscape the room bar shows full room names (there is room), portrait keeps short ones */
+@container sf (max-width:700px){.nav{padding:3px}.nav button{padding:4px 2px;gap:0;line-height:1.2}.nav ha-icon{--mdc-icon-size:17px}}
+@media (orientation:landscape) and (max-height:500px){.nav.rooms-on button>.nr-full{display:inline}.nav.rooms-on button>.nr-short{display:none}.nav button{padding:6px 12px}}
 
 @media (min-width:1151px){.hhero,.hhero.has-np,.hhero:not(.has-np){grid-template-columns:var(--hcols)}.hhero.one-sec>.hh-i:not(.tall){grid-row:1 / span 2}}
 @media (min-width:1151px){.rooms{grid-template-columns:repeat(var(--rn,4),minmax(0,1fr))}}

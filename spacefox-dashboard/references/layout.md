@@ -4,39 +4,36 @@ Read this before moving anything between pages. Each page answers one question. 
 
 ## Nav
 
-The nav bar holds six buttons: Home, Rooms (a pop-up list of rooms), Climate, Energy, Security and System. It floats at the bottom and is visible on every page and every screen size.
+The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System. It floats at the bottom and is visible on every page and every screen size. Rooms swaps the bar in place to the rooms plus a Menu button; there is no pop-up. Phones in portrait show short room names, landscape shows full names; the main bar in landscape is icons plus the active label.
 - Energy hides when no energy source is set up.
 - Security hides when there is no alarm, door or camera.
 
 ## Home: "Is everything all right, and what's on?"
 
 1. **Hero card.**
-   - **Left column, top row:**
-     - the status: "All good" (a green chip), or a headline for the alarm, door or doorbell
-     - On now chips: "N lights on" opens the lights sheet; fans that are running
-     - the theme button, at the far right
+   - **Left column, top row:** people as compact one-line chips (initial, name, place), the theme button at the far right
    - **Left column, then:**
-     - people: square tiles on desktop (initial, name, place); one-line chips on phones
-     - issues, below the people: rooms too hot, cold, humid or stuffy; low batteries; offline devices
+     - the status: "All good" (a green chip), or a headline for the alarm, door or doorbell; it shows only while that state lasts
+     - On now chips: "N lights on" opens the lights sheet; fans that are running
+     - issues: rooms too hot, cold, humid or stuffy; low batteries; offline devices
    - **Right side:**
      - Now playing (only while something plays)
      - alarm and door tiles stacked
      - a tall weather tile
-   - **Phone:** two columns. Alarm and door on the left, weather on the right.
+   - **Phone:** two columns. Alarm and door on the left, weather on the right. **Phone landscape:** one row (people, playing, alarm and door, weather) and four room cards across.
 2. **Room cards.** Equal cards, one row of up to four on desktop and two per row on phones. Each shows:
    - room name and icon in the room colour
-   - one line of readings: temperature, humidity, CO₂ only when it's off, curtains as Open, Partial or Closed
+   - one line of readings: temperature, humidity, CO₂ only when it's off, curtains as Open, Closed or their position in %
    - the Lights switch
    - The whole card opens the room page.
-3. **Day arc.** The sun's path over a rolling 24 hours with now in the middle: day fill in the accent colour, night fill in moon blue. Pins mark the last 12 hours and the next 12. Beside it are Earlier and Coming up lists, plain rows of time, icon and label.
+3. **Day arc.** The sun's path over a rolling 24 hours with now in the middle: day fill in the accent colour, night fill in moon blue. Pins mark the last 12 hours and the next 12; hovering or focusing a pin shows its label inside the card. Beside it are Earlier and Coming up lists, plain rows of time, icon and label.
 
 ## Room page: "What's happening in this room?"
 
 **Title bar:**
-- back button, room icon and name
-- a one-line summary ("Comfortable, dry air") and when the sensor last updated
+- room icon and name; the card draws its own back button only when kiosk mode hides Home Assistant's header (otherwise the header's back arrow is used)
 - reading pills: temperature, humidity, CO₂ and curtains
-- a speaker pill while music plays
+- a speaker pill while music plays; any media text that doesn't fit (song, artist, TV or console state) scrolls to its end and back
 
 **Panels in two balanced columns, Lights first:**
 - Lights: every lamp, with a switch and brightness
@@ -49,7 +46,7 @@ The nav bar holds six buttons: Home, Rooms (a pop-up list of rooms), Climate, En
 ## Climate: "How warm, how humid, how fresh?"
 
 - **Glance tiles:**
-  - indoor average, with its 24 h change and a 7-day sparkline
+  - indoor average, with its 24 h change
   - outside, with how much colder or warmer it is
   - humidity range
   - worst CO₂
