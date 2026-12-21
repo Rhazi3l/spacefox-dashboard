@@ -101,7 +101,7 @@ Motion is wanted and should be clearly noticeable, but it must never get in the 
 
 | What | Animation | Duration and timing |
 |---|---|---|
-| Cards | `sfRise` | 0.9 s, staggered 0.1 s per card, up to 0.5 s |
+| Cards | `sfRise` | 0.9 s, in page order (top to bottom, then left to right) whatever group a card sits in: 60 ms apart, up to 0.48 s. `_order()` sets the delays from position; never use `nth-child` delays, which restart in every group |
 | Line charts and sparklines | `sfReveal` | 1.6 s |
 | Bars | `sfGrow` from the baseline | 1 s, 14 ms stagger per bar |
 | Gauges and rings | `sfDash` | 1.8 s after 0.3 s; tick marks light one by one, 22 ms apart |
@@ -150,7 +150,7 @@ A card that holds its own controls (the playing tile) never lifts; its buttons p
 - **Light mode uses two tiers of colour:**
   - Marks (lines, dots, icons) use the brighter light tokens.
   - Coloured text mixes the token towards `--text` with `color-mix(in oklab, var(--X), var(--text) var(--tm))`.
-  - `--tm` is 32% in light mode and 0% in dark, so dark pastels stay as they are.
+  - `--tm` is 32% in light mode and 0% in dark, so dark pastels stay as they are. One exception: the selected nav label in dark mixes in 50% text, because room colours on their own tint fall under 4.5:1.
 - **Pale fills get a multiplier in light mode.** For example, the night half of the day arc uses `--nk: 2.6`.
 
 ## 8. Gotchas
@@ -159,6 +159,9 @@ These were each learned the hard way:
 
 - **Rules outside `const CSS`:** CSS appended outside that template (for example before `</style>`) has no effect.
 - **`position: static` on an element with an enlarged `::before` tap area:** the area escapes and swallows taps on its neighbours. Keep it `position: relative`.
+- **Bare `1fr` grid columns:** they never shrink below their content, so one long title pushes the whole card past the screen. Write `minmax(0,1fr)`, and test at 360 px with a media player playing.
+- **Native `select` arrows** ignore the padding. Wrap the select in `.pick`, which draws its own.
+- **Dimming with `opacity`** drops text under 4.5:1. For an off state use `--muted` text and dim only the mark.
 - **Zones:** person zones are often named "Name - Work". Strip the prefix before showing the place.
 - **Media players:** a TV or console belongs in a room's Screens card. Speakers are what show as the small "playing" pill in the room header.
 - **Unscoped grid rules:** a desktop grid rule that isn't scoped to desktop leaks into phone layouts. Scope every layout rule to its breakpoint (1150 px and 700 px).

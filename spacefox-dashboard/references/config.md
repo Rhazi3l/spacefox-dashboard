@@ -91,7 +91,7 @@ events:
     state: 'on'
 ```
 
-Door openings, doorbell rings and alarm changes are added on their own. The same event within 15 minutes becomes one row with a count ("Cat fed ×2"), and pins less than about an hour apart share one pin.
+Door openings, doorbell rings and alarm changes are added on their own. The same event within 15 minutes becomes one row with a count ("Cat fed ×2"), and pins closer than 34 px on screen share one pin.
 
 ## Energy without the Energy settings
 
