@@ -16,7 +16,7 @@ The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System
      - people as small square tiles: initial, name, and the place under the name; a tap opens the person's details with their map
      - On now chips: "N lights on" slides open a list of the lamps that are on, by name only (tap one to switch it off), with one All off button: one line on desktop, wrapped on a phone; fans that are running
      - issues: rooms too hot, cold, humid or stuffy; low batteries; offline devices
-   - **Right side (desktop):** Now playing (only while something plays; cover beside the title, buttons under it), then alarm, door and weather as three equal centred tiles: icon on top, one bold line ("Alarm off", "6° Cloudy"), one muted line ("Since 07:28", the high and low). The rain line appears only when rain is coming.
+   - **Right side (desktop):** Now playing (only while something plays; players with a real title first; cover beside the title, and under it only the buttons that player supports), then alarm, door and weather as three equal centred tiles: icon on top, one bold line ("Alarm off", "6° Cloudy"), one muted line ("Since 07:28", the high and low). The rain line appears only when rain is coming.
    - **Phone:** two columns. Alarm and door on the left, weather on the right. **Phone landscape:** one row (people, playing, alarm and door stacked, weather) and four room cards across; people tiles get smaller so both fit side by side.
 2. **Room cards.** Equal cards, one row of up to four on desktop and two per row on phones. Each shows:
    - room name and icon in the room colour

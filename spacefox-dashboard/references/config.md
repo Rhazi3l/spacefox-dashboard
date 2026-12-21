@@ -80,7 +80,7 @@ Places come from zones. A zone named like "Work" or "Office" or "School" shows t
 ```yaml
 events:
   - entity: sensor.feeder_next_feed     # a timestamp sensor holding a future time shows in Coming up
-    name: Cat fed
+    name: Cat feed
     icon: mdi:cat
   - entity: sensor.feeder_last_feed     # a timestamp in the past marks Earlier
     name: Cat fed

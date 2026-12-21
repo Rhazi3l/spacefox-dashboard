@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -187,6 +187,7 @@ function rel(t) {
 const THEME_KEY = 'spacefox_theme';
 let THEME = null, THEME_SYNCED = false, THEME_PICKED = false;
 const LIVE = new Set();
+const TRANSPORT = [['mdi:skip-previous', 'media_previous_track', 'Previous', 16], ['', 'media_play_pause', '', 16385], ['mdi:skip-next', 'media_next_track', 'Next', 32]]; // icon, service, label, feature bits it needs
 // Rooms with several sensors of one kind get a virtual entity (sf.<area>_temp ...): _st combines its members (mean, highest
 // or lowest), _more and _hist open the members, _stats builds its history from theirs. One sensor is used as it is.
 const VIRT = new Map();
@@ -365,7 +366,7 @@ class SpacefoxDashboardCard extends HTMLElement {
       } else if (p === 'security') {
         const res = await this._hass.callWS({ type: 'logbook/get_events', start_time: new Date(Date.now() - 48 * 36e5).toISOString(),
           entity_ids: [ALARM, DOOR, BELL, ...PEOPLE.map((p) => p[2])].filter(Boolean) });
-        d.log = res.filter((e) => !gone(e.state)).slice(-60).reverse();
+        d.log = res.filter((e) => !gone(e.state)).reverse();
       } else if (p === 'system' && this._hass.user?.is_admin) {
         d.logs = (await this._hass.callWS({ type: 'system_log/list' })).filter((e) => e.level === 'ERROR');
       }
@@ -414,10 +415,10 @@ class SpacefoxDashboardCard extends HTMLElement {
       .forEach(([, a], i) => { if (!this._rose?.has(a)) { this._rose?.add(a); a.effect.updateTiming({ delay: Math.min(i, 8) * 60 }); } });
   }
   _openSheet(k, play) {
-    this._sheet = k; this._arm = null; if (play && DOOR_CAM) (this._play || (this._play = new Set())).add(DOOR_CAM); this._render();
+    this._opener = this.shadowRoot.activeElement; this._sheet = k; this._arm = null; if (play && DOOR_CAM) (this._play || (this._play = new Set())).add(DOOR_CAM); this._render();
     requestAnimationFrame(() => this.shadowRoot.querySelector('.sheet .ibtn')?.focus());
   }
-  _closeSheet() { if (this._sheet === 'door' && DOOR_CAM) this._play?.delete(DOOR_CAM); this._sheet = null; this._arm = null; this._render(); }
+  _closeSheet() { if (this._sheet === 'door' && DOOR_CAM) this._play?.delete(DOOR_CAM); this._sheet = null; this._arm = null; this._render(); if (this._opener?.isConnected) this._opener.focus({ preventScroll: true }); this._opener = null; }
   // Long-press target: a path, or entity ids opened together in the History panel.
   _seenHint() { try { localStorage.setItem('sf-hold-hint', '1'); } catch { /* ignore */ } this._render(); }
   _hist(h) { try { localStorage.setItem('sf-hold-hint', '1'); } catch { /* ignore */ } this._nav(typeof h === 'string' ? h : `/history?entity_id=${this._ids(h).join(',')}`); }
@@ -700,13 +701,18 @@ class SpacefoxDashboardCard extends HTMLElement {
   }
   // Home hero tile for what is playing: art, track, room, transport. Tap the track for volume and the rest; with
   // more than one player, the counter steps through them.
+  // Previous, play/pause and next, only where the player takes them (a PlayStation takes none).
+  _transport(id, name) {
+    const s = this._st(id), f = s?.attributes.supported_features || 0, on = s?.state === 'playing';
+    return TRANSPORT.filter(([, , , bits]) => (f & bits) === bits).map(([i, svc, l]) => `<button aria-label="${l || (on ? 'Pause' : 'Play')} ${esc(name)}" ${this._a(() => this._call('media_player.' + svc, { entity_id: id }))}><ha-icon icon="${i || (on ? 'mdi:pause' : 'mdi:play')}"></ha-icon></button>`).join('');
+  }
   _npTile(media) {
     if (!media.length) return '';
     const i = (this._npi || 0) % media.length, [n, id] = media[i], s = this._st(id), a = s.attributes, playing = s.state === 'playing', pic = a.entity_picture_local || a.entity_picture;
-    const b = (icon, svc, l) => `<button aria-label="${l} ${esc(n)}" ${this._a(() => this._call('media_player.' + svc, { entity_id: id }))}><ha-icon icon="${icon}"></ha-icon></button>`;
+    const ctl = this._transport(id, n) + (media.length > 1 ? `<button class="np-more" aria-label="Show the next player" ${this._a(() => { this._npi = i + 1; this._render(); })}>${i + 1}/${media.length}</button>` : '');
     return `<div class="hh-np"><button class="np-info" aria-label="${esc(n)} details" ${this._a(() => this._more(id))}><span class="np-art">${pic ? `<img src="${esc(pic)}" alt="">` : '<ha-icon icon="mdi:music"></ha-icon>'}</span>
       <span class="np-txt"><b class="np-t ellip mq"><span>${esc(a.media_title || this._fmt(s))}</span></b><span class="muted small ellip mq"><span>${esc([a.media_artist, n].filter(Boolean).join(' · '))}</span></span></span></button>
-      <div class="np-ctl mini-btns">${b('mdi:skip-previous', 'media_previous_track', 'Previous')}${b(playing ? 'mdi:pause' : 'mdi:play', 'media_play_pause', playing ? 'Pause' : 'Play')}${b('mdi:skip-next', 'media_next_track', 'Next')}${media.length > 1 ? `<button class="np-more" aria-label="Show the next player" ${this._a(() => { this._npi = i + 1; this._render(); })}>${i + 1}/${media.length}</button>` : ''}</div></div>`;
+      ${ctl ? `<div class="np-ctl mini-btns">${ctl}</div>` : ''}</div>`;
   }
   _mediaRow(id, name, ctl) {
     const s = this._st(id); if (!s) return '';
@@ -717,8 +723,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const power = !(a.supported_features & 4) && (a.supported_features & 384) === 384 && s.state !== 'unavailable', isOn = !['off', 'standby', 'unavailable'].includes(s.state);
     return `<div class="media ${playing ? 'on' : ''}">
       <div class="row-top"><button class="grow min0 who" ${this._a(() => this._more(id))}><span class="ico round"><ha-icon icon="${playing ? 'mdi:music' : power ? 'mdi:television' : 'mdi:speaker'}"></ha-icon></span><span class="min0"><div class="h3 ellip mq"><span>${esc(name)}</span></div><div class="muted tiny ellip mq"><span>${esc(sub)}</span></div></span></button>
-      ${active ? `<div class="mini-btns">${[['mdi:skip-previous', 'media_previous_track', 'Previous'], [playing ? 'mdi:pause' : 'mdi:play', 'media_play_pause', playing ? 'Pause' : 'Play'], ['mdi:skip-next', 'media_next_track', 'Next']]
-        .map(([i, svc, l]) => `<button aria-label="${l} ${esc(name)}" ${this._a(() => this._call('media_player.' + svc, { entity_id: id }))}><ha-icon icon="${i}"></ha-icon></button>`).join('')}</div>` : ''}
+      ${active && this._transport(id, name) ? `<div class="mini-btns">${this._transport(id, name)}</div>` : ''}
       ${power ? `<button class="sw ${isOn ? 'on' : ''}" role="switch" aria-checked="${isOn}" aria-label="${esc(name)} power" ${this._a(() => this._call(`media_player.turn_${isOn ? 'off' : 'on'}`, { entity_id: id }))}></button>` : ''}</div>
       ${canVol && isOn ? `<div class="slider ${idle ? 'idle' : ''}"><ha-icon icon="mdi:volume-medium"></ha-icon><input type="range" min="0" max="100" value="${vol}" aria-label="${esc(name)} volume" ${idle ? 'disabled' : ''} ${this._c((v) => { this._pend([id], { attrs: { volume_level: v / 100 } }, { quiet: true }); this._send([id], 'media_player.volume_set', { entity_id: id, volume_level: v / 100 }); })}><span class="mono small">${idle ? '–' : vol}</span></div>` : ''}
     </div>`;
@@ -773,7 +778,8 @@ class SpacefoxDashboardCard extends HTMLElement {
     const seen = new Set(), media = [...MEDIA_HOME, ...Object.values(ROOMS).flatMap((r) => r.media.map(([id, n]) => [n, id]))].filter(([, id]) => {
       const m = st(id); if (seen.has(id) || !m || !(m.state === 'playing' || (m.state === 'paused' && Date.now() - ms(m.last_changed) < 18e5))) return false;
       const track = m.attributes.media_title ? `${m.attributes.media_title}|${m.attributes.media_artist || ''}` : null; if (track && seen.has(track)) return false;
-      seen.add(id); if (track) seen.add(track); return true; }).slice(0, 4);
+      seen.add(id); if (track) seen.add(track); return true; })
+      .sort(([, x], [, y]) => { const real = (id) => { const m = st(id).attributes; return m.media_title && m.media_title !== m.source ? 0 : 1; }; return real(x) - real(y); }).slice(0, 4);
     const ds = DOOR ? st(DOOR) : null, door = ds?.state === 'on', doorOff = !!DOOR && gone(ds?.state), armed = alarm.startsWith('armed');
     const chime = BELL ? st(BELL) : null, rang = !!chime && !gone(chime.state) && Date.now() - ms(chime.state) < 6e5;
     const alarmHot = ['triggered', 'pending'].includes(alarm);
@@ -1138,7 +1144,7 @@ class SpacefoxDashboardCard extends HTMLElement {
         <div class="grid-checks">${sens}</div></section>
     <div class="cols sec">
       <section class="panel">${this._head('mdi:history', 'Activity, last 48 h', '', { count: this._data.log ? this._data.log.length : null, all: ['log', () => this._logbook(logIds, 48), 'Activity log'] })}
-        <div class="timeline scroll fill">${(this._data.log || []).map((e, k, all) => { const t = ms(e.when), dh = !k || dayOf(t) !== dayOf(ms(all[k - 1].when));
+        <div class="timeline scroll fill">${(this._data.log || []).slice(0, 200).map((e, k, all) => { const t = ms(e.when), dh = !k || dayOf(t) !== dayOf(ms(all[k - 1].when));
           return `${dh ? `<div class="eyebrow tday">${dayOf(t)}</div>` : ''}<button class="ev" ${this._a(e.entity_id === BELL && DOOR_CAM ? watch : () => this._more(e.entity_id))}><span class="t mono">${hhmm(t)}</span><span class="dot ${e.entity_id === ALARM ? 'accent' : ''}"></span>
           <div class="grow min0"><div class="h3">${esc(when(e))}</div><div class="muted tiny">${esc(label[e.entity_id] || e.name || '')}</div></div></button>`; }).join('') || `<div class="muted small">${this._data.log ? 'No activity in the last 48 hours' : 'Loading…'}</div>`}</div>
         ${this._data.log ? `<div class="afoot">${[[DOOR, 'mdi:door-open', 'Door opens', (e) => e.state === 'on'], [BELL, 'mdi:bell-outline', 'Doorbell rings', () => true], [ALARM, 'mdi:shield-outline', 'Alarm changes', () => true]].filter(([id]) => id).map(([id, ic, l, ok]) => {
@@ -1802,6 +1808,7 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
   .masonry [data-p=media]{order:3}
   .masonry [data-p=fans]{order:4}
   .masonry [data-p=pets],.masonry [data-p=dw]{order:5}
+  .masonry [data-p=dwh]{order:6}
   .rtitle{flex-wrap:wrap}
   .rt-vals{width:100%}
   .rt-v{flex:1;justify-content:center}

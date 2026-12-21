@@ -79,7 +79,7 @@ Write `plan.json` in a scratch folder, never inside the skill. Every card option
 { "dashboard": "spacefox-home", "title": "SpaceFox", "icon": "mdi:rocket-launch-outline",
   "card": { "rooms": ["living_room", "kitchen", {"area": "bedroom", "temperature": "sensor.bedroom_temperature"}],
             "outside": "sensor.garden_temperature",
-            "events": [{"entity": "sensor.feeder_next_feed", "name": "Cat fed", "icon": "mdi:cat"}] } }
+            "events": [{"entity": "sensor.feeder_next_feed", "name": "Cat feed", "icon": "mdi:cat"}] } }
 ```
 
 Plan keys: `dashboard` (url_path, required), `title`, `icon`, `sidebar` (default true), `resource` (default `/local/spacefox-dashboard-card.js`) and `card`. `card.rooms` is required here, because `build` makes one view per room.
