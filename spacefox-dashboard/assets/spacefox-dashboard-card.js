@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -127,6 +127,7 @@ const gone = (v) => v === undefined || v === null || ['unavailable', 'unknown'].
 let SCROLL = null;
 // Page data kept between visits (cards are rebuilt when views change), so charts draw at once and refresh quietly.
 const CACHE = new Map();
+const GO = { history: ['mdi:chart-timeline-variant', 'History'], log: ['mdi:format-list-bulleted', 'Log'], settings: ['mdi:cog-outline', 'Settings'], open: ['mdi:open-in-new', 'Open'] };
 // Set when Home or another page pushed the open room page, so the card's back button can go back instead of adding history.
 let PUSHED = false;
 // Average into n equal time buckets: 5-minute or raw readings become one smooth point per bucket.
@@ -596,8 +597,11 @@ class SpacefoxDashboardCard extends HTMLElement {
   _seg(opts, sel, onPick) {
     return `<div class="seg">${opts.map(([k, l]) => `<button class="${k === sel ? 'sel' : ''}" aria-pressed="${k === sel}" ${onPick ? this._a(() => onPick(k)) : ''}>${esc(l)}</button>`).join('')}</div>`;
   }
+  // "Go somewhere for more" buttons are icon-only, one icon per kind of destination, the same on every card:
+  // history = a chart of past readings, log = a list of what happened, settings = where it is configured, open = another dashboard.
+  _go(type, act, label) { const [icon, word] = GO[type]; return `<button class="chip ibtn" aria-label="${esc(label || word)}" title="${esc(word)}" ${this._a(act)}><ha-icon icon="${icon}"></ha-icon></button>`; }
   _head(icon, title, right = '', { count, all, info } = {}) {
-    return `<div class="head"><ha-icon class="hico" icon="${icon}" style="color:${this._hc || ACCENT}"></ha-icon><div class="h2 grow" role="heading" aria-level="2">${esc(title)}${count !== undefined && count !== null ? `<span class="hcnt">${count}</span>` : ''}${info ? `<span class="info" tabindex="0" role="img" aria-label="${esc(info)}" title="${esc(info)}">i</span>` : ''}</div>${right}${all ? `<button class="vall" ${this._a(all)}>View all<ha-icon icon="mdi:chevron-right"></ha-icon></button>` : ''}</div>`;
+    return `<div class="head"><ha-icon class="hico" icon="${icon}" style="color:${this._hc || ACCENT}"></ha-icon><div class="h2 grow" role="heading" aria-level="2">${esc(title)}${count !== undefined && count !== null ? `<span class="hcnt">${count}</span>` : ''}${info ? `<span class="info" tabindex="0" role="img" aria-label="${esc(info)}" title="${esc(info)}">i</span>` : ''}</div>${right}${all ? this._go(...all) : ''}</div>`;
   }
   // Activity of these entities since a time, in HA's own logbook (open to every user).
   _logbook(ids, hours) { this._nav(`/logbook?entity_id=${ids.join(',')}&start_date=${new Date(Date.now() - hours * 36e5).toISOString()}`); }
@@ -910,11 +914,11 @@ class SpacefoxDashboardCard extends HTMLElement {
         ['mdi:water-percent', hums.length ? `${Math.round(Math.min(...hums))}–${Math.round(Math.max(...hums))}%` : '–', 'Humidity range', hums.length ? [LEVELS.hum(Math.min(...hums)), LEVELS.hum(Math.max(...hums))].map(rtone).sort((x, y) => ['ok', 'mid', 'bad'].indexOf(y) - ['ok', 'mid', 'bad'].indexOf(x))[0] : '', null],
         ['mdi:molecule-co2', co2 !== null ? `${Math.round(co2)} ppm` : '–', co2r ? `${co2r.a.name} CO₂ · ${LEVELS.co2(co2).word.toLowerCase()}` : 'CO₂', rtone(LEVELS.co2(co2)), co2r ? () => this._more(co2r.a.co2) : null],
       ].map((x, i) => (i === 3 && !co2r ? null : x)), [TA.map((a) => a.temp), OUTSIDE ? [OUTSIDE] : null, AREAS.filter((a) => a.hum).map((a) => a.hum), AREAS.filter((a) => a.co2).map((a) => a.co2)])}
-      <section class="panel">${this._head('mdi:chart-bell-curve', 'Temperature', `<div class="hbtns">${this._seg([['24h', '24 h'], ['48h', '48 h'], ['7d', '7 d']], rng, (k) => { this._range = k; this._animUntil = Date.now() + 2600; this._render(); })}<button class="chip ibtn" aria-label="Temperature history" title="History" ${this._a(() => this._hist([...TA.map((a) => a.temp), OUTSIDE].filter(Boolean)))}><ha-icon icon="mdi:chart-timeline-variant"></ha-icon></button></div>`)}${this._lines(series, { w: 1100, h: 190, refs: [24, 26].map(cT), band: [18, 24].map(cT), init: AREAS.map((a) => a.name) })}</section>
+      <section class="panel">${this._head('mdi:chart-bell-curve', 'Temperature', `<div class="hbtns">${this._seg([['24h', '24 h'], ['48h', '48 h'], ['7d', '7 d']], rng, (k) => { this._range = k; this._animUntil = Date.now() + 2600; this._render(); })}${this._go('history', () => this._hist([...TA.map((a) => a.temp), OUTSIDE].filter(Boolean)), 'Temperature history')}</div>`)}${this._lines(series, { w: 1100, h: 190, refs: [24, 26].map(cT), band: [18, 24].map(cT), init: AREAS.map((a) => a.name) })}</section>
       <div class="rooms" style="--rn:${rn(AREAS.filter((a) => a.temp || a.hum).length)}">${AREAS.filter((a) => a.temp || a.hum).map((a) => {
         const tv = num(st(a.temp)?.state), hu = num(st(a.hum)?.state), bat = a.bat ? num(st(a.bat)?.state) : null;
         return `<section class="panel sroom" style="--c:${a.color}">
-          <div class="room-head"><button class="rn-link" aria-label="Open ${esc(a.name)}" ${this._a(() => this._room(a.view))}>${this._rname(a)}</button>${bat !== null && bat < BAT_LOW ? `<span class="lvl bad">Battery ${Math.round(bat)}%</span>` : a === warmest ? '<span class="delta">Warmest</span>' : a === coldest ? '<span class="delta">Coldest</span>' : ''}<span class="grow"></span><button class="chip ibtn" aria-label="${esc(a.name)} history" title="History" ${this._a(() => this._hist([a.temp, a.hum, a.co2].filter(Boolean)))}><ha-icon icon="mdi:chart-timeline-variant"></ha-icon></button></div>
+          <div class="room-head"><button class="rn-link" aria-label="Open ${esc(a.name)}" ${this._a(() => this._room(a.view))}>${this._rname(a)}</button>${bat !== null && bat < BAT_LOW ? `<span class="lvl bad">Battery ${Math.round(bat)}%</span>` : a === warmest ? '<span class="delta">Warmest</span>' : a === coldest ? '<span class="delta">Coldest</span>' : ''}<span class="grow"></span>${this._go('history', () => this._hist([a.temp, a.hum, a.co2].filter(Boolean)), `${a.name} history`)}</div>
           <div class="rsay muted small">${esc(this._say(tv, hu, a.co2 ? num(st(a.co2)?.state) : null))}</div>
           <div class="sr-vals" style="--n:${a.co2 ? 3 : 2}">${(() => {
             const m = (id, v, unit, icon, l, sc) => `<button class="meter" title="${esc(this._st(id)?.attributes.friendly_name || '')}" ${this._a(() => this._more(id))}><span class="sr-mid" style="color:${l && l.tone !== 'ok' ? `color-mix(in oklab,${l.color},var(--text) var(--tm))` : 'inherit'}"><ha-icon class="rv-ico" icon="${icon}"></ha-icon>${v}<small>${unit}</small></span>${this._scale(num(v), sc, l)}</button>`;
@@ -936,7 +940,7 @@ class SpacefoxDashboardCard extends HTMLElement {
       return { s, v: v.length >= 4 ? v.reduce((a, x) => a + x, 0) / v.length : null }; }).filter((x) => x.s + 8 * 36e5 <= Date.now());
     const vs = n.map((x) => x.v).filter((v) => v !== null); if (!vs.length) return '';
     const lo = Math.min(...vs) - 1, hi = Math.max(...vs) + 0.3;
-    return `<section class="panel">${this._head('mdi:weather-night', `${bed.name} nights`, '', { info: `Average ${bed.name} temperature from 23:00 to 07:00 for each of the last 7 nights`, all: () => this._hist(`/history?entity_id=${bed.temp}&start_date=${new Date(Date.now() - 7 * 864e5).toISOString()}`) })}
+    return `<section class="panel">${this._head('mdi:weather-night', `${bed.name} nights`, '', { info: `Average ${bed.name} temperature from 23:00 to 07:00 for each of the last 7 nights`, all: ['history', () => this._hist(`/history?entity_id=${bed.temp}&start_date=${new Date(Date.now() - 7 * 864e5).toISOString()}`), `${bed.name} temperature history`] })}
       <div class="nights">${n.map((x) => { const l = x.v === null ? null : LEVELS.temp(x.v);
         return `<button class="night" style="--c:${bed.color}" title="${new Date(x.s).toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'short' })} night, open its history" ${this._a(() => this._nav(`/history?entity_id=${bed.temp}&start_date=${new Date(x.s - 36e5).toISOString()}&end_date=${new Date(x.s + 9 * 36e5).toISOString()}`))}><div class="trk">${x.v === null ? '' : `<i style="height:${(12 + (88 * (x.v - lo)) / (hi - lo)).toFixed(0)}%;${rtone(l) ? `--c:${l.color}` : ''}"></i>`}</div><b class="mono">${x.v === null ? '–' : `${x.v.toFixed(1)}°`}</b><span>${new Date(x.s).toLocaleDateString(LOCALE, { weekday: 'short' })}</span></button>`; }).join('')}</div></section>`;
   }
@@ -1031,7 +1035,7 @@ class SpacefoxDashboardCard extends HTMLElement {
           : this._lines(h.s, { w: 600, h: 170, key: cost ? 'ecost' : 'euse', fmt: cost ? (v) => money(v) : (v) => `${Math.round(v)} ${kk ? U(kk) : U('elec') === U('gas') || HAS.length < 2 ? U(HAS[0]) : ''}`, lab: h.lab, ticks: h.ticks, tick: h.tick, cls: 'short', edges: true })}</section>`;
     };
     return `
-    <section class="panel hero ehero">${this._head('mdi:lightning-bolt-outline', 'This month', `<div class="hbtns">${fuelSeg}<button class="chip ibtn" aria-label="Open the Energy dashboard" title="Energy dashboard" ${this._a(() => this._nav('/energy'))}><ha-icon icon="mdi:open-in-new"></ha-icon></button></div>`)}
+    <section class="panel hero ehero">${this._head('mdi:lightning-bolt-outline', 'This month', `<div class="hbtns">${fuelSeg}${this._go('open', () => this._nav('/energy'), 'Open the Energy dashboard')}</div>`)}
       <div class="eh-grid">
         <div class="eh-a">
         <h1>${!this._loadedAt ? 'Loading…' : yoy === null ? 'No comparison<br>yet this month' : `${fname}${yoy <= 0 ? `${Math.abs(yoy)}% less` : `${yoy}% more`} than<br>this time last year`}</h1>
@@ -1068,7 +1072,7 @@ class SpacefoxDashboardCard extends HTMLElement {
         ${s?.attributes.code_format ? '<div class="muted tiny pad">Choosing a mode opens the keypad</div>' : ''}
         <div class="grid-checks">${sens}</div></section>
     <div class="cols sec">
-      <section class="panel">${this._head('mdi:history', 'Activity, last 48 h', '', { count: this._data.log ? this._data.log.length : null, all: () => this._logbook(logIds, 48) })}
+      <section class="panel">${this._head('mdi:history', 'Activity, last 48 h', '', { count: this._data.log ? this._data.log.length : null, all: ['log', () => this._logbook(logIds, 48), 'Activity log'] })}
         <div class="timeline scroll fill">${(this._data.log || []).map((e, k, all) => { const t = ms(e.when), dh = !k || dayOf(t) !== dayOf(ms(all[k - 1].when));
           return `${dh ? `<div class="eyebrow tday">${dayOf(t)}</div>` : ''}<button class="ev" ${this._a(e.entity_id === BELL && DOOR_CAM ? watch : () => this._more(e.entity_id))}><span class="t mono">${hhmm(t)}</span><span class="dot ${e.entity_id === ALARM ? 'accent' : ''}"></span>
           <div class="grow min0"><div class="h3">${esc(when(e))}</div><div class="muted tiny">${esc(label[e.entity_id] || e.name || '')}</div></div></button>`; }).join('') || `<div class="muted small">${this._data.log ? 'No activity in the last 48 hours' : 'Loading…'}</div>`}</div>
@@ -1538,7 +1542,6 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 @container (max-width:520px){.head:has(>.hbtns .seg){flex-wrap:wrap}.head:has(>.hbtns .seg)>.h2{flex:1 0 auto}.head:has(>.hbtns .seg)>.hbtns{order:3;flex:1 1 100%}.head:has(>.hbtns .seg)>.hbtns .seg{flex:1}.head{flex-wrap:wrap}.head>.muted.small{flex-basis:100%;padding-left:32px}}
 .hcnt{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 7px;margin-left:8px;border-radius:11px;background:var(--panel2);color:var(--muted);font-size:var(--fs-s);font-weight:600;vertical-align:middle;line-height:1}
 .eyebrow .hcnt{min-width:18px;height:18px;padding:0 5px;margin-left:6px}
-.vall{display:inline-flex;align-items:center;gap:2px;color:var(--muted);font-size:var(--fs-b);padding:4px 4px 4px 8px;border-radius:8px;white-space:nowrap}.vall ha-icon{--mdc-icon-size:18px}.vall:hover{color:var(--text);background:var(--hover)}
 .rems{display:flex;flex-direction:column;gap:6px}
 .dchip{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:8px;background:var(--panel2);color:var(--muted);font-size:var(--fs-s);font-weight:400;vertical-align:middle;line-height:1.4}
 .rbar-h{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -1728,6 +1731,39 @@ button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6p
 /* v185: slimmer phone bar; in landscape the room bar shows full room names (there is room), portrait keeps short ones */
 @container sf (max-width:700px){.nav{padding:3px}.nav button{padding:4px 2px;gap:0;line-height:1.2}.nav ha-icon{--mdc-icon-size:17px}}
 @media (orientation:landscape) and (max-height:500px){.nav.rooms-on button>.nr-full{display:inline}.nav.rooms-on button>.nr-short{display:none}.nav button{padding:6px 12px}}
+/* v186 motion rules. Every animation belongs to one of these five; anything new picks a tier, never a new effect.
+   1 Lift: a card that is one tap target and opens something (Home room cards, alarm, door and weather tiles, glance tiles,
+     alarm tiles, Climate room cards) rises 2px on hover with a small spring and sinks on press. A card holding its own
+     controls (the playing tile) never lifts: its buttons press instead.
+   2 Press: pills, chips and buttons shrink 3% while pressed. They never lift.
+   3 Rows inside a card (activity, runs, options) only change background; a whole-width row that shrinks looks broken.
+   4 Entrance: cards rise in once per page, staggered; charts and bars draw once. Never on refresh.
+   5 Loops: only the weather icon and something urgent (alarm, open door). Nothing else moves on its own. */
+:host{--spring:cubic-bezier(.34,1.5,.64,1)}
+.room,button.hh-i,button.gx,.atile,.sroom:has(.rn-link){transition:transform .35s var(--spring),background .2s,color .2s,filter .2s}
+@media (hover:hover){:is(.room,button.hh-i,button.gx,.atile,.sroom:has(.rn-link)):hover{transform:translateY(-2px)}}
+.np-info:active{transform:scale(.97)}
+:is(.room,.sroom):has(>:is(.rlink,.rn-link):active),:is(button.hh-i,button.gx,.atile):active{transform:scale(.985);transition-duration:.1s}
+.rn-link:active{transform:none}
+:is(.orow,.runrow,.ev,.night):active{transform:none}
+.enter :is(.hh-i,.room){animation:sfRise .9s var(--ease) both}
+.enter .rooms>.room:nth-child(2){animation-delay:.06s}.enter .rooms>.room:nth-child(3){animation-delay:.12s}.enter .rooms>.room:nth-child(n+4){animation-delay:.18s}
+/* v187 spacing rules. Three sizes, same on all four sides, everywhere:
+   --pad   cards (every .panel, glance tiles): 16px desktop, 14px phone, 12px phone landscape
+   --pad-in tiles inside a card (Home alarm, door, weather, playing; alarm tiles): 12px, 10px in phone landscape
+   --pill  every pill and chip: 36px tall, 12px either side (32px in phone landscape); icon-only chips are square */
+:host{--pad:16px;--pad-in:12px;--pill:36px}
+@container sf (max-width:700px){:host{--pad:14px}}
+@media (orientation:landscape) and (max-height:500px){:host{--pad:12px;--pad-in:10px;--pill:32px}}
+.panel.panel,.gx.gx,.hhero.hhero,.room.room{padding:var(--pad)}
+.hh-i.hh-i,.hh-i.tall.tall,.hh-np.hh-np,.atile.atile{padding:var(--pad-in)}
+:is(.rt-v,.nchip,.chip,.pw,.fchip,.lamp,.rsw){min-height:var(--pill);height:var(--pill);padding-top:0;padding-bottom:0;padding-left:12px;padding-right:12px}
+.rtitle .rnow .nchip{min-height:var(--pill)}
+.pw.pw{padding-left:5px}.chip.ibtn.ibtn{width:var(--pill);padding:0}
+/* Desktop top card: playing lies flat (picture beside the text) and the weather icon is smaller, so the card is no taller than it needs to be */
+@container sf (min-width:1151px){
+  .hh-np .np-info{flex-direction:row;align-items:center;gap:10px}.hh-np{justify-content:center;gap:10px}
+  .hhero .hh-i.wx.tall{gap:2px;line-height:1.3}.hhero .hh-i.wx.tall svg{width:34px;height:34px}}
 
 @media (min-width:1151px){.hhero,.hhero.has-np,.hhero:not(.has-np){grid-template-columns:var(--hcols)}.hhero.one-sec>.hh-i:not(.tall){grid-row:1 / span 2}}
 @media (min-width:1151px){.rooms{grid-template-columns:repeat(var(--rn,4),minmax(0,1fr))}}

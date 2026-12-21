@@ -69,7 +69,7 @@ Use exactly three sizes, each with one meaning:
 | Token | Size | Used for |
 |---|---|---|
 | `--fs-t` | 19 px | page and card titles, room names |
-| `--fs-b` (`--fs-h` is an alias) | 14 px | text and data |
+| `--fs-b` | 14 px | text and data |
 | `--fs-s` | 12 px | info and detail |
 
 - **Nothing inside a card is bigger than its title.**
@@ -80,10 +80,18 @@ Use exactly three sizes, each with one meaning:
 ## 4. Space and shape
 
 - **Gap:** one gap token, `--gap: 12px`, between every card on every page. Phone room cards use 8 px.
+- **Padding:** three tokens, the same on all four sides, and nothing else. No element sets its own padding.
+
+  | Token | Used on | Desktop | Phone | Phone landscape |
+  |---|---|---|---|---|
+  | `--pad` | every card, glance tiles | 16 px | 14 px | 12 px |
+  | `--pad-in` | tiles inside a card (alarm, door, weather, playing) | 12 px | 12 px | 10 px |
+  | `--pill` | height of every pill and chip, with 12 px either side; icon-only chips are square | 36 px | 36 px | 32 px |
 - **Radii:** two of them, `--r: 20px` for cards and `--r2: 14px` for tiles and controls.
 - **Icons:** title and room icons sit inline before the text, with no tile behind them.
 - **Equal room cards:** Home room cards are equal width and equal height within a row. On desktop they sit in one row of up to four; five or six rooms make rows of three. Each card has a labelled Lights switch: off turns every lamp in the room on, on turns the lit ones off. Fine control lives on the room page.
 - **Phone:** the layout uses 2-column grids where content allows. All nav buttons stay visible on phones, so keep the nav to six buttons or fewer.
+- **Phone landscape** (`orientation: landscape` and height ≤ 500 px) is designed, not inherited: the Home top card is one row, rooms sit four across, the nav shows icons plus the active label.
 
 ## 5. Motion
 
@@ -108,11 +116,23 @@ Motion is wanted and should be clearly noticeable, but it must never get in the 
 - **Sheets:** slide up (`sfSheet`).
 - **Jump to a panel:** a 1.8 s outline flash in the page colour.
 
+**Interaction motion has five tiers.** Anything new picks a tier; it never gets its own effect.
+
+| Tier | Applies to | Does |
+|---|---|---|
+| 1. Lift | a card that is one tap target and opens something (Home room cards, Home alarm, door and weather tiles, glance tiles, Climate room cards) | rises 2 px on hover with a small spring (`--spring: cubic-bezier(.34,1.5,.64,1)`), sinks to 98.5% on press |
+| 2. Press | pills, chips, buttons | shrinks to 97% while pressed; never lifts |
+| 3. Rows | rows inside a card (activity, runs, options) | background highlight only |
+| 4. Entrance | every page | the table above, once per visit |
+| 5. Loops | the weather icon, urgent alerts | the only things that move on their own |
+
+A card that holds its own controls (the playing tile) never lifts; its buttons press.
+
 **Weather icon:** gently alive. Sun rays turn slowly, clouds drift, rain falls, stars twinkle. This is the one looping animation, and it is small.
 
 **Reduced motion:** `prefers-reduced-motion: reduce` turns all of it off: no entrance, no count-up, no loops.
 
-**Never:** bounce, scroll-triggered reveals, attention pulses on normal states, or motion on every re-render. Re-renders patch the DOM in place (`morph`), so nothing replays when a state changes.
+**Never:** big bounces (the lift spring is the only overshoot), scroll-triggered reveals, attention pulses on normal states, or motion on every re-render. Re-renders patch the DOM in place (`morph`), so nothing replays when a state changes.
 
 ## 6. Interaction
 
@@ -121,6 +141,8 @@ Motion is wanted and should be clearly noticeable, but it must never get in the 
 - **Irreversible actions confirm with a second tap in place** ("Tap to confirm", which resets after 4 s). Never use a browser dialog.
 - **Cameras start only on a tap**, because many cloud cameras charge an API call per stream start. Re-renders never restart a stream.
 - **Focus rings use the accent.**
+- **Buttons that go somewhere for more are icon-only, one icon per destination type, the same on every card** (`GO` map and `_go()` in the card): history chart `mdi:chart-timeline-variant`, log `mdi:format-list-bulleted`, settings `mdi:cog-outline`, another dashboard `mdi:open-in-new`. Each has a hover label and an aria-label naming the destination. Buttons that do something (All off) keep a text label.
+- **Text that doesn't fit in media pills and rows scrolls** to its end and back, with faded edges; under reduced motion it ends in "…".
 
 ## 7. Light mode
 
