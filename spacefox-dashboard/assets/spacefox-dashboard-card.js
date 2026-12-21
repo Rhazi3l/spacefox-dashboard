@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.3.1';
+const VERSION = '1.3.2';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -1440,8 +1440,10 @@ h1{font-weight:600;font-size:var(--fs-t);line-height:1.3;margin:0 0 16px}
 .sw.on::after{transform:translateX(16px);background:var(--on-inv)}
 .lrow .sw.on{background:var(--lamp)}
 .lrow .sw.on::after,.rsw .sw.on::after{background:var(--on)}
-input[type=range]{--sc:var(--inv);border-radius:999px;margin:0;background:linear-gradient(90deg,var(--sc) var(--v,0%),var(--panel3) var(--v,0%))}
-input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:var(--sc);border:4px solid var(--panel2)}
+input[type=range]{--sc:var(--inv);margin:0;background:none}
+input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:linear-gradient(90deg,var(--sc) var(--v,0%),var(--panel3) var(--v,0%))}
+input[type=range]::-moz-range-track{height:8px;border-radius:4px;background:linear-gradient(90deg,var(--sc) var(--v,0%),var(--panel3) var(--v,0%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;margin-top:-6px;width:20px;height:20px;border-radius:50%;background:var(--sc);border:4px solid var(--panel2)}
 input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:var(--sc);border:4px solid var(--panel2)}
 input.mini{width:96px;--sc:var(--lamp)}
 .slider{display:flex;gap:10px;align-items:center;color:var(--muted)}
@@ -2253,7 +2255,7 @@ button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6p
 .hh-i .wx-l .wx-t.wx-t{font-size:inherit!important;line-height:inherit}
 .wx-l{display:inline-flex;align-items:baseline;gap:5px;flex-wrap:wrap;justify-content:center}
 /* Review fixes. Sliders keep an 8 px track inside a 28 px touch area; a narrow Climate glance keeps the value and drops "in 24 h" from its trend chip. */
-input[type=range]{-webkit-appearance:none;appearance:none;cursor:pointer;height:28px;padding:10px 0;box-sizing:border-box;background-clip:content-box}
+input[type=range]{-webkit-appearance:none;appearance:none;cursor:pointer;height:28px}
 .dchip i{font-style:normal}
 @container sf (max-width:1000px){
   .dchip i{display:none}
