@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.4.1';
+const VERSION = '1.4.2';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -1727,7 +1727,9 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 .hh-i .chev{--mdc-icon-size:18px;color:var(--faint);margin-left:auto;transition:transform .25s}
 .hh-i.lt[aria-expanded=true] .chev{transform:rotate(180deg)}
 .hh-i>div{min-width:0;justify-content:center}
-.lsw{display:grid;grid-template-rows:0fr;margin-top:calc(-1 * var(--gap));transition:grid-template-rows .25s cubic-bezier(.2,.8,.2,1),margin-top .25s cubic-bezier(.2,.8,.2,1)}
+/* Lights dropdown: a quick slide with a firm stop (a long soft tail ticks by a pixel as it settles), and the lamps fade in with it */
+.lsw{display:grid;grid-template-rows:0fr;margin-top:calc(-1 * var(--gap));transition:grid-template-rows .18s cubic-bezier(.2,0,0,1),margin-top .18s cubic-bezier(.2,0,0,1)}
+.lsw-in{opacity:0;transition:opacity .18s ease-out}.lsw.open .lsw-in{opacity:1}
 .lsw.open{grid-template-rows:1fr;margin-top:0}
 .lsw-in{min-height:0;overflow:hidden}
 .lamp{min-height:32px}
