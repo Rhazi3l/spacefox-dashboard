@@ -23,7 +23,7 @@ The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System
    - one line of readings: temperature, humidity, CO₂ only when it's off, curtains as Open, Closed or their position in %
    - the Lights switch
    - The whole card opens the room page.
-3. **Day arc.** The sun's path over a rolling 24 hours with now in the middle: day fill in the accent colour, night fill in moon blue. Pins mark the last 12 hours and the next 12; hovering or focusing a pin shows its label inside the card. Beside it are Earlier and Coming up lists, plain rows of time, icon and label.
+3. **Day arc.** The sun's path over a rolling 24 hours with now in the middle: day fill in the accent colour, night fill in moon blue. Pins mark the last 12 hours and the next 12 (6 and 6 on a phone in portrait). Pins closer than 34 px on screen merge into one, showing the most urgent icon; hovering or focusing it lists every event in a tooltip that shows and hides at once. Beside the arc (or below it on a phone) are Earlier and Coming up lists of time, icon and label: 5 and 4 rows, 3 and 3 on a phone, and beside the list the arc grows to its height. Anything past, pin or row, opens the logbook at that time; anything coming up opens where it can be dealt with.
 
 ## Room page: "What's happening in this room?"
 

@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -228,7 +228,10 @@ class SpacefoxDashboardCard extends HTMLElement {
     // Day arc: pointing at a pin or a Coming up row lights up its twin.
     // A style rule, not a class: re-renders rewrite class attributes.
     const twin = (e, on) => { const k = e.target.closest?.('[data-ev]')?.dataset.ev; const hl = sr.querySelector('style.sf-twin') || sr.appendChild(Object.assign(document.createElement('style'), { className: 'sf-twin' })); if (k) hl.textContent = on ? `.cu[data-ev="${k}"]{background:var(--hover)}.arc .dt[data-ev="${k}"]{box-shadow:0 0 0 2px var(--pc,var(--accent));color:var(--text)}` : ''; };
-    sr.addEventListener('pointerover', (e) => twin(e, true)); sr.addEventListener('pointerout', (e) => twin(e, false));
+    // Pointing at an arc pin finishes its reveal for good, so its tooltip is never drawn through the clip. A :hover rule
+    // would restart the reveal when the pointer leaves, and the pin would vanish again.
+    const reveal = (e) => e.target.closest?.('.arc .dt')?.getAnimations?.({ subtree: true }).forEach((a) => a.finish());
+    sr.addEventListener('pointerover', (e) => { reveal(e); twin(e, true); }); sr.addEventListener('focusin', reveal); sr.addEventListener('pointerout', (e) => twin(e, false));
     sr.addEventListener('focusin', (e) => twin(e, true)); sr.addEventListener('focusout', (e) => twin(e, false));
     sr.addEventListener('pointerleave', () => sr.querySelectorAll('.tip.on').forEach((t) => t.classList.remove('on')));
     sr.addEventListener('change', (e) => { const el = e.target.closest('[data-c]'); if (el) this._acts[+el.dataset.c]?.(el.value); });
@@ -253,7 +256,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     LIVE.add(this); if (THEME) this.dataset.theme = THEME;
     window.addEventListener('pointerup', this._up); window.addEventListener('pointercancel', this._up); window.addEventListener('pointerdown', this._away, true); window.addEventListener('keydown', this._esc); window.addEventListener('location-changed', this._loc); window.addEventListener('popstate', this._loc);
     // Charts size their SVG from the card width, so redraw when the card crosses the phone width (rotation, sidebar).
-    this._ro = this._ro || new ResizeObserver(([e]) => { const n = e.contentRect.width <= 700; if (n !== this._narrow) { this._narrow = n; if (this._hass) this._render(); } });
+    this._ro = this._ro || new ResizeObserver(([e]) => { this._dlFit(); const n = e.contentRect.width <= 700, w = this.clientWidth; if (n !== this._narrow || (this._cw && Math.abs(w - this._cw) > this._cw * 0.08)) { this._narrow = n; if (this._hass) this._render(); } });
     this._ro.observe(this);
     this._timer = setInterval(() => this._render(), 60000);
     this._loadTimer = setInterval(() => this._maybeLoad(this._page === 'energy' ? 36e5 : 0), 600000);
@@ -424,6 +427,14 @@ class SpacefoxDashboardCard extends HTMLElement {
   _pageKey() {
     const own = this._config?.page || 'home', q = location.pathname.split('/').pop() === own ? new URLSearchParams(location.search).get('room') : null;
     return (q && AREAS.find((a) => a.id === q)?.view) || own;
+  }
+  // Day arc axis: a sunrise or sunset label that would run into the edge labels, Now or each other is hidden.
+  _dlFit() {
+    const ls = [...this.shadowRoot.querySelectorAll('.arc .dl')]; if (!ls.length) return;
+    ls.forEach((l) => { l.style.visibility = ''; });
+    const box = (l) => l.getBoundingClientRect(), hit = (a, b) => a.left < b.right + 8 && b.left < a.right + 8;
+    const kept = ls.filter((l) => !l.querySelector('.lw')).map(box);
+    for (const l of ls.filter((x) => x.querySelector('.lw'))) { const b = box(l); if (kept.some((k) => hit(b, k))) l.style.visibility = 'hidden'; else kept.push(b); }
   }
   _root() { let n = this; while (n && n.tagName !== 'HUI-ROOT') n = n.parentNode || n.host; return n; }
   // Home Assistant's own header (and its back arrow) is hidden in kiosk mode: then room pages draw their own back button.
@@ -876,7 +887,7 @@ class SpacefoxDashboardCard extends HTMLElement {
   // Day arc over a rolling 24 h with now in the middle: the sun's path (above the line in daylight),
   // what happened in the last 12 h (small markers) and what is coming in the next 12 h.
   _dayPanel() {
-    const sun = this._st('sun.sun')?.attributes || {}, now = Date.now(), D = 864e5, t0 = now - D / 2;
+    const sun = this._st('sun.sun')?.attributes || {}, now = Date.now(), D = this._narrow ? 432e5 : 864e5, t0 = now - D / 2, hh = D / 72e5; // phone portrait: 6 h either side, so pins spread out
     const tod = (t) => { const d = new Date(t); return (d.getHours() * 60 + d.getMinutes()) / 1440; };
     const rise = tod(ms(sun.next_rising)), set = tod(ms(sun.next_setting));
     if (!Number.isFinite(rise) || !Number.isFinite(set) || set <= rise) return '';
@@ -896,31 +907,40 @@ class SpacefoxDashboardCard extends HTMLElement {
     const cl = (v, a, b) => Math.min(b, Math.max(a, v)), dOp = cl(0.36 * Math.sqrt((nA || 1) / (dA || 1)), 0.2, 0.55).toFixed(2), nOp = cl(0.24 * Math.sqrt((dA || 1) / (nA || 1)), 0.08, 0.3).toFixed(2);
     for (const t of ts) { const f = tod(t), up = f >= rise && f <= set, pt = `${X(t).toFixed(1)},${Y(t).toFixed(1)}`; if (up) dayP += `${inDay ? 'L' : 'M'}${pt}`; else nightP += `${inNight ? 'L' : 'M'}${pt}`; inDay = up; inNight = !up; }
     const area = (p) => p.split('M').filter(Boolean).map((g) => { const q = g.split('L'); return `M${g}L${q[q.length - 1].split(',')[0]},${B}L${q[0].split(',')[0]},${B}Z`; }).join('');
-    // Each event opens where it can be seen or dealt with.
+    // Upcoming events open where they can be dealt with.
     const go0 = { door: () => this._more(DOOR), bell: () => this._openSheet('door'), alarm: () => this._more(ALARM) }, go = (k) => go0[k] || (k?.startsWith('e:') ? () => this._more(k.slice(2)) : null);
-    const pin = (t, cls, icon, title, k, n = 1) => { const at = `data-ev="${t}" class="${cls} ${Y(t) < H / 2 ? 'tb' : ''} ${X(t) < W * 0.25 ? 'tl' : X(t) > W * 0.75 ? 'tr' : ''}" style="left:${pc(X(t), W)}%;top:${pc(Y(t), H)}%;--pd:${(0.1 + (X(t) / W) * 1.6).toFixed(2)}s;--pc:${tod(t) >= rise && tod(t) <= set ? 'var(--accent)' : 'var(--moon)'}" data-tip="${esc(title)}"`, ic = `<ha-icon icon="${icon}"></ha-icon>${n > 1 ? `<i class="pn">${n}</i>` : ''}`;
-      return go(k) ? `<button ${at} aria-label="${esc(title)}" ${this._a(go(k))}>${ic}</button>` : `<span ${at}>${ic}</span>`; };
-    // Pins under ~1 h apart would overlap on a phone: one pin, the most urgent icon, a count, and every event in its tooltip.
+    const pin = (t, cls, icon, title, k, n = 1) => { const at = `data-ev="${t}" class="${cls} ${Y(t) < H / 2 ? 'tb' : ''} ${X(t) < W * 0.25 ? 'tl' : X(t) > W * 0.75 ? 'tr' : ''}" style="left:${pc(X(t), W)}%;top:${pc(Y(t), H)}%;--pd:${(0.1 + (X(t) / W) * 1.6).toFixed(2)}s;--pc:${tod(t) >= rise && tod(t) <= set ? 'var(--accent)' : 'var(--moon)'}" data-tip="${esc(title)}"`, ic = `<ha-icon icon="${icon}"></ha-icon>`;
+      const act = typeof k === 'function' ? k : go(k);
+      return act ? `<button ${at} aria-label="${esc(title)}" ${this._a(act)}>${ic}</button>` : `<span ${at}>${ic}</span>`; };
+    // What happened opens the logbook at that time (pin or row alike); what is coming up opens where it can be dealt with.
+    const logAt = (a, b) => () => this._nav(`/logbook?start_date=${new Date(a).toISOString()}&end_date=${new Date(Math.min(b, Date.now())).toISOString()}`);
+    // Pins closer than 34 px on screen (a pin and a gap) become one pin, placed at the first of them so pins stay 34 px apart: the most urgent icon, with every event in its
+    // tooltip. Measured in pixels, so a phone groups more than a desktop and pins never overlap.
+    // The arc's width comes from the card's (known before drawing) with the list at its widest, so pins are placed once
+    // and never regrouped after the entrance; erring narrow only groups a little sooner.
+    const cw = this.clientWidth; this._cw = cw;
+    const apx = Math.max(240, cw - (this._narrow ? 60 : 105 + (cw >= 1600 ? 340 : 300))), near = (W * 34) / apx;
     const PRI = { alarm: 0, door: 1, bell: 2 }, pri = (e) => (e[2].startsWith('Alarm triggered') ? -1 : PRI[e[3]] ?? 9);
-    const pins = (evs, cls) => evs.reduce((gs, e) => { const g = gs[gs.length - 1]; if (g && X(e[0]) - X(g[0][0]) < W * 0.04) g.push(e); else gs.push([e]); return gs; }, [])
-      .map((g) => { const [t, i, , k] = g.reduce((a, b) => (pri(b) < pri(a) ? b : a)); return pin(t, cls, i, [...g.slice(0, 4).map(([u, , l]) => `${when(u)} ${l}`), ...(g.length > 4 ? [`+${g.length - 4} more`] : [])].join('\n'), k, g.length); }).join('');
+    const pins = (evs) => [...evs].sort((x, y) => x[0] - y[0]).reduce((gs, e) => { const g = gs[gs.length - 1]; if (g && X(e[0]) - X(g[0][0]) < near) g.push(e); else gs.push([e]); return gs; }, [])
+      .map((g) => { const [, i, , k] = g.reduce((a, b) => (pri(b) < pri(a) ? b : a)), t = g[0][0], cls = t <= now ? 'dt past' : 'dt'; const gs = [...g].sort((x, y) => x[0] - y[0]), a0 = gs[0][0] - 3e5, a1 = gs[gs.length - 1][0] + 3e5;
+        return pin(t, cls, i, [...gs.slice(0, 5).map(([u, , l]) => `${when(u)} ${l}`), ...(g.length > 5 ? [`+${g.length - 5} more, tap for the logbook`] : [])].join('\n'),
+          gs[0][0] <= now ? logAt(a0, a1) : k, g.length); }).join('');
     const ahead = this._upcoming().filter(([t]) => t < now + D / 2), past = (this._data.past || []).filter(([t]) => t >= t0);
     const day0 = new Date(now).setHours(0, 0, 0, 0), marks = [];
     for (const d of [-1, 0, 1]) for (const [f, l] of [[rise, 'Sunrise'], [set, 'Sunset']]) { const dd = new Date(day0); dd.setDate(dd.getDate() + d); dd.setMinutes(Math.round(f * 1440)); const t = +dd; if (t > t0 + D * 0.1 && t < now + D * 0.4 && Math.abs(t - now) > D * 0.09) marks.push([t, l]); }
     const when = (t) => `${hhmm(t)}${new Date(t).getDate() !== new Date(now).getDate() ? (t > now ? ' tomorrow' : ' yesterday') : ''}`;
-    const row = ([t, i, l, k]) => { const tag = go(k) ? 'button' : 'div';
-      return `<${tag} class="cu" data-ev="${t}" ${go(k) ? this._a(go(k)) : ''}><b class="mono">${hhmm(t)}</b><ha-icon icon="${i}"></ha-icon><span class="ellip">${esc(l)}</span>${new Date(t).getDate() !== new Date(now).getDate() ? `<span class="muted small">${t > now ? 'tomorrow' : 'yesterday'}</span>` : ''}</${tag}>`; };
-    return `<section class="panel day" aria-label="Last 12 hours and next 12 hours">
+    const row = ([t, i, l, k], x) => { const act = t <= now ? logAt(t - 3e5, t + 3e5) : go(k), tag = act ? 'button' : 'div';
+      return `<${tag} class="cu ${x ? 'x' : ''}" data-ev="${t}" ${act ? this._a(act) : ''}><b class="mono">${hhmm(t)}</b><ha-icon icon="${i}"></ha-icon><span class="ellip">${esc(l)}</span>${new Date(t).getDate() !== new Date(now).getDate() ? `<span class="muted small">${t > now ? 'tomorrow' : 'yesterday'}</span>` : ''}</${tag}>`; };
+    return `<section class="panel day" aria-label="Last ${hh} hours and next ${hh} hours">
       <div class="arc"><div class="ap"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
         <defs><linearGradient id="dayf" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:var(--accent);stop-opacity:${dOp}"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:0"/></linearGradient><linearGradient id="arcl" gradientUnits="userSpaceOnUse" x1="0" x2="${W}" y1="0" y2="0">${lstops}</linearGradient><linearGradient id="nightf" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:var(--moon);stop-opacity:0"/><stop offset="1" style="stop-color:var(--moon);stop-opacity:calc(${nOp} * var(--nk, 1))"/></linearGradient></defs>
         ${[0.25, 0.75].map((f) => `<line x1="${W * f}" x2="${W * f}" y1="0" y2="${H}" class="gl dash"/>`).join('')}
         <line x1="0" x2="${W}" y1="${B}" y2="${B}" class="hz"/>${dayP ? `<path d="${area(dayP)}" fill="url(#dayf)"/>` : ''}${nightP ? `<path d="${area(nightP)}" fill="url(#nightf)"/>` : ''}<line x1="${W / 2}" x2="${W / 2}" y1="4" y2="${H}" class="nowl"/><path d="${all}" class="night"/><path d="${all}" class="arcl" stroke="url(#arcl)"/></svg>
-        ${pins(past, 'dt past')}
-        ${pins(ahead, 'dt')}
+        ${pins([...past, ...ahead])}
         <span class="sun ${num(sun.elevation) > 0 ? 'up' : ''}" style="left:50%;top:${pc(Y(now), H)}%"></span></div>
-        <span class="dl" style="left:0;transform:none">12 h ago</span>${marks.map(([t, l]) => `<span class="dl" style="left:${pc(X(t), W)}%"><span class="lw">${l} </span>${hhmm(t)}</span>`).join('')}<span class="dl now" style="left:50%">Now</span><span class="dl" style="left:auto;right:0;transform:none">in 12 h</span></div>
-      <div class="coming">${past.length ? `<div class="eyebrow">Earlier<span class="hcnt">${past.length}</span></div>${((tr) => [...tr, ...past.filter((e) => !tr.includes(e)).slice(-(3 - tr.length))].sort((x, y) => x[0] - y[0]))(past.filter((e) => e[2].startsWith('Alarm triggered')).slice(-1)).map(row).join('')}` : ''}
-        <div class="eyebrow ${past.length ? 'pad' : ''}">Coming up${ahead.length ? `<span class="hcnt">${ahead.length}</span>` : ''}</div>${ahead.length ? `<div class="rems">${ahead.slice(0, 3).map(row).join('')}</div>` : '<div class="muted small">Nothing in the next 12 hours</div>'}</div>
+        <span class="dl" style="left:0;transform:none">${hh} h ago</span>${marks.map(([t, l]) => `<span class="dl" style="left:${pc(X(t), W)}%"><span class="lw">${l} </span>${hhmm(t)}</span>`).join('')}<span class="dl now" style="left:50%">Now</span><span class="dl" style="left:auto;right:0;transform:none">in ${hh} h</span></div>
+      <div class="coming">${past.length ? `<div class="eyebrow">Earlier<span class="hcnt">${past.length}</span></div>${((tr) => { const top = (n) => [...tr, ...past.filter((e) => !tr.includes(e)).slice(-(n - tr.length))], three = top(3); return top(5).sort((x, y) => x[0] - y[0]).map((e) => row(e, !three.includes(e))).join(''); })(past.filter((e) => e[2].startsWith('Alarm triggered')).slice(-1))}` : ''}
+        <div class="eyebrow ${past.length ? 'pad' : ''}">Coming up${ahead.length ? `<span class="hcnt">${ahead.length}</span>` : ''}</div>${ahead.length ? `<div class="rems">${ahead.slice(0, 4).map((e, i) => row(e, i > 2)).join('')}</div>` : '<div class="muted small">Nothing in the next 12 hours</div>'}</div>
     </section>`;
   }
 
@@ -1241,6 +1261,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     this.shadowRoot.querySelectorAll('[data-a]:not(button):not(.sheet-bg)').forEach((el) => { el.setAttribute('role', 'button'); el.tabIndex = 0; });
     // An open sheet is modal: the page behind it takes no focus or taps and does not scroll (the next render clears inert).
     // A song title too long for its pill scrolls to its end and back; the distance is re-measured each render.
+    this._dlFit();
     for (const m of this.shadowRoot.querySelectorAll('.mq')) { const d = m.firstElementChild.scrollWidth - m.clientWidth; const on = d > 4; m.classList.toggle('run', on); if (on) { m.style.setProperty('--mq', `-${d}px`); m.style.setProperty('--mqt', `${Math.max(6, d / 25 + 4)}s`); } }
     const modal = !!this._sheet && p === 'home';
     if (modal) for (const el of this._wrap.children) if (!el.querySelector('.sheet')) el.inert = true;
@@ -1586,8 +1607,8 @@ button,[data-a],input{touch-action:manipulation}
 .enter :is(.panel,.gx):nth-child(n+6){animation-delay:.5s}
 .anim .arc .ap svg{animation:sfReveal 1.6s cubic-bezier(.2,.8,.2,1) both}
 .anim .arc .sun{animation:sfFadeIn .6s var(--ease) .9s both}
-/* Pins reveal their circle (a clip, so nothing moves) and fade their icon in. A scale animation draws them as a blurred bitmap and sharpens them at the end, and growing the size shifts the icon by a pixel; both look like a jump. */
-.anim .arc .dt{animation:sfPinIn .6s var(--ease) var(--pd,.9s) both}.anim .arc .dt ha-icon{animation:sfPinIcon .6s var(--ease) var(--pd,.9s) both}
+/* Pins reveal their circle (a clip, so nothing moves) and fade their icon in. A scale animation draws them as a blurred bitmap and sharpens them at the end, and growing the size shifts the icon by a pixel; both look like a jump. Fill is backwards, not both: a clip left on afterwards cuts the hover tooltip inside the pin to a circle. */
+.anim .arc .dt{animation:sfPinIn .6s var(--ease) var(--pd,.9s) backwards}.anim .arc .dt ha-icon{animation:sfPinIcon .6s var(--ease) var(--pd,.9s) backwards}
 @keyframes sfPinIn{from{opacity:0;clip-path:circle(4px)}to{clip-path:circle(150%)}}@keyframes sfPinIcon{from{opacity:0}50%{opacity:0}}
 @keyframes sfReveal{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
 @keyframes sfGrow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
@@ -1743,7 +1764,7 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 /* Navigation and look */
 .hh-i>div>.small:last-child{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 @container sf (min-width:701px){
-  .day{grid-template-columns:minmax(0,1fr) 300px}
+  .day{grid-template-columns:minmax(0,1fr) fit-content(300px)}
 }
 .rtitle{display:flex;align-items:center;gap:10px;min-width:0;padding:2px 0}
 .rtitle .h1{line-height:1.2}
@@ -1795,7 +1816,7 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 .arc .dl.now{color:var(--muted)}
 .ap{position:relative;height:150px}
 @container sf (min-width:1600px){
-  .day{grid-template-columns:minmax(0,1fr) 340px}
+  .day{grid-template-columns:minmax(0,1fr) fit-content(340px)}
 }
 @container sf (max-width:700px){
   .ap{height:120px}
@@ -1829,7 +1850,7 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 @container (max-width:520px){
   .days:has(>span:nth-child(6))>span:nth-last-child(even):not(:first-child){display:none}
 }
-.arc .dt .pn{position:absolute;top:-6px;right:-6px;min-width:16px;height:16px;padding:0 3px;border-radius:8px;background:var(--panel3);color:var(--text);font-size:var(--fs-s);font-weight:600;line-height:16px;font-style:normal;text-align:center;box-shadow:0 0 0 2px var(--panel)}
+
 .h2,.rname{font-size:var(--fs-t)}
 h1,.sr-mid{font-size:var(--fs-b)}
 .gl-v,.grid-checks .h3{font-size:var(--fs-b)}
@@ -2123,7 +2144,6 @@ button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6p
   .rm-vals .rv-ico{--mdc-icon-size:14px;margin-right:1px}
   .rm-vals>div{display:inline-flex;align-items:center;min-width:0;gap:1px}
   .rm-vals .tiny{margin-left:0}
-  .rooms.home .room{padding:12px 10px}
   .rooms.home{gap:8px}
 }
 @container sf (max-width:1150px){
@@ -2153,11 +2173,12 @@ button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6p
 .hh-l .who{flex-wrap:wrap;align-items:center;padding-right:40px}
 .hh-l .who>.thm{position:absolute;right:0;top:0}
 /* Day arc pins label themselves inside the card (the browser's own tooltip drew outside it) */
-.arc .dt::after{content:attr(data-tip);position:absolute;left:calc(100% + 8px);bottom:-4px;white-space:pre;line-height:1.45;text-align:left;font-size:var(--fs-s);background:var(--inv);color:var(--on-inv);padding:5px 10px;border-radius:10px;box-shadow:var(--shadow-tip);opacity:0;pointer-events:none;transition:opacity .12s}
+.arc .dt::after{content:attr(data-tip);position:absolute;left:calc(100% + 8px);bottom:-4px;white-space:pre;line-height:1.45;text-align:left;font-size:var(--fs-s);background:var(--inv);color:var(--on-inv);padding:5px 10px;border-radius:10px;box-shadow:var(--shadow-tip);opacity:0;pointer-events:none}
 .arc .dt.tb::after{bottom:auto;top:-4px}
 .arc .dt.tr::after{left:auto;right:calc(100% + 8px)}
 .arc .dt:focus-visible::after{opacity:1}
 .arc .dt:focus-visible,.arc .dt:hover{z-index:7}
+/* Arc tooltips show and hide at once: a fade leaves two half-clear tooltips with pins showing through when the pointer moves quickly between pins. */
 @media (hover:hover){
   .arc .dt:hover::after{opacity:1}
 }
@@ -2253,7 +2274,7 @@ button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6p
    --pill  every pill and chip: 36px tall, 12px either side (32px in phone landscape); icon-only chips are square */
 :host{-webkit-tap-highlight-color:transparent;--fs-t:19px;--fs-b:14px;--fs-s:12px;--hi:#f4f5f6;--shade:#0e0f10;--gap:12px;--r:20px;--r2:14px;--bg:#0e0f10;--panel:#232528;--panel2:#2c2f33;--panel3:#373a3f;--line:#3a3d42;--text:#e8e8e8;--muted:#aeb0b3;--faint:#95989c;--on:#18191b;--accent:#ffb59e;--bad:#f39097;--mid:#e4b572;--lamp:#e8d58a;--p-work:#57d1e3;--p-away:#cfbaa3;--prev:#7a7e84;--rc:var(--accent);--c-1:#c3b0fd;--tm:0%;--c-2:#63d5be;--c-3:#7fc5ff;--c-4:#eea2d4;--scrim:rgba(0,0,0,.55);--elec:#8cc8e8;--gas:#de9cbd;--cost:#92c9c5;--blu:#92a9dd;--hot:#e67a85;--warn:#e4b572;--cool:#9bb7d4;--cold:#92a9dd;--good:#98d69e;--moon:#a9c3f2;--inv:var(--text);--on-inv:var(--on);--inv-muted:#5f6267;--tip-ring:rgba(0,0,0,.4);--hover:rgba(255,255,255,.04);--elev:none;--shadow-nav:0 6px 20px rgba(0,0,0,.35);--shadow-pop:0 12px 30px rgba(0,0,0,.45);--shadow-tip:0 6px 18px rgba(0,0,0,.45);--ease:cubic-bezier(.2,.8,.2,1);--ha-card-background:transparent;--card-background-color:var(--panel);--primary-text-color:var(--text);--secondary-text-color:var(--muted);--divider-color:var(--line);--primary-color:var(--accent);--ha-card-box-shadow:none;--ha-card-border-width:0;--ha-card-border-radius:16px;--spring:cubic-bezier(.34,1.5,.64,1);--pad:16px;--pad-in:12px;--pill:36px}
 @container sf (max-width:700px){
-  :host{--pad:14px}
+  .wrap{--pad:14px} /* on .wrap: a container query cannot restyle its own container (:host) */
 }
 @media (orientation:landscape) and (max-height:500px){
   :host{--pad:12px;--pad-in:10px;--pill:32px}
@@ -2313,6 +2334,14 @@ input[type=range]{-webkit-appearance:none;appearance:none;cursor:pointer;height:
 .runrow .h3.ellip{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.25}
 /* More than five rooms: the room bar scrolls sideways instead of squeezing the names */
 .nav.rooms-on.many{overflow-x:auto;scrollbar-width:none}.nav.rooms-on.many::-webkit-scrollbar{display:none}.nav.rooms-on.many>button{min-width:60px;flex-shrink:0}
+/* Arc beside its list: it grows to the list's height (its own height stays the floor) */
+@container sf (min-width:701px){.day{align-items:stretch}.arc{display:flex;flex-direction:column}.ap{flex:1 1 auto}}
+/* Phone: 3 Earlier and 3 Coming up rows (5 and 4 on wider screens) */
+@container sf (max-width:700px){.cu.x{display:none}}
+@media (orientation:landscape) and (max-height:500px){.cu.x{display:none}}
+/* Phone room cards (portrait and landscape): the bulb says "lights", so the word goes and "1 of 3 on" plus the switch fit inside the padding */
+@container sf (max-width:700px){.rooms.home .rsw-l{display:none}.rsw-n{min-width:0;overflow:hidden;text-overflow:ellipsis}}
+@media (orientation:landscape) and (max-height:500px){.rooms.home .rsw-l{display:none}.rsw-n{min-width:0;overflow:hidden;text-overflow:ellipsis}}
 
 @media (min-width:1151px){.hhero,.hhero.has-np,.hhero:not(.has-np){grid-template-columns:var(--hcols)}.hhero.one-sec>.hh-i:not(.tall){grid-row:1 / span 2}}
 @media (min-width:1151px){.rooms{grid-template-columns:repeat(var(--rn,4),minmax(0,1fr))}}
