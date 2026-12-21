@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.5.2';
+const VERSION = '1.5.3';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -187,6 +187,9 @@ function rel(t) {
 const THEME_KEY = 'spacefox_theme';
 let THEME = null, THEME_SYNCED = false, THEME_PICKED = false;
 const LIVE = new Set();
+// Android TV apps by package, for the playing tile: the streamer reports the open app, never a title. Launchers and the screensaver count as nothing on.
+const TVAPP = { 'com.nuvio.tv': 'Nuvio', 'org.smarttube.beta': 'YouTube', 'org.smarttube.stable': 'YouTube', 'com.google.android.youtube.tv': 'YouTube', 'com.netflix.ninja': 'Netflix', 'com.disney.disneyplus': 'Disney+', 'com.amazon.amazonvideo.livingroom': 'Prime Video', 'com.plexapp.android': 'Plex' };
+const TVHOME = /launcher|projengmenu|dreamx/;
 const TRANSPORT = [['mdi:skip-previous', 'media_previous_track', 'Previous', 16], ['', 'media_play_pause', '', 16385], ['mdi:skip-next', 'media_next_track', 'Next', 32]]; // icon, service, label, feature bits it needs
 // Rooms with several sensors of one kind get a virtual entity (sf.<area>_temp ...): _st combines its members (mean, highest
 // or lowest), _more and _hist open the members, _stats builds its history from theirs. One sensor is used as it is.
@@ -701,24 +704,32 @@ class SpacefoxDashboardCard extends HTMLElement {
   }
   // Home hero tile for what is playing: art, track, room, transport. Tap the track for volume and the rest; with
   // more than one player, the counter steps through them.
-  // A soundbar on its TV input keeps saying "playing" for minutes after the TV goes off (Sonos, about 10). With every
-  // screen in its room off, it is not playing.
+  // A soundbar on its TV input only says "TV", and says it for 10 min after the TV goes off (Sonos). It counts only
+  // while a screen in its room is on with an app this card cannot name.
   _tvEcho(id) {
     if (this._st(id)?.attributes.source !== 'TV') return false;
-    const tv = (Object.values(ROOMS).find((r) => r.media.some(([x]) => x === id))?.media || []).filter(([x]) => TVISH(x, this._hass.states[x]));
-    return tv.length > 0 && tv.every(([x]) => ['off', 'standby', 'unavailable', 'unknown', undefined].includes(this._st(x)?.state));
+    const room = Object.values(ROOMS).find((r) => r.media.some(([x]) => x === id))?.media || [];
+    const tv = room.filter(([x]) => TVISH(x, this._hass.states[x])).map(([x]) => this._st(x)).filter((x) => x && !['off', 'standby', 'unavailable', 'unknown'].includes(x.state));
+    return room.length > 1 && (!tv.length || tv.some((x) => x.state === 'playing' || this._tvApp(x.entity_id) || TVHOME.test(x.attributes.app_id || '')));
+  }
+  _tvApp(id) { const s = this._st(id); return s && !gone(s.state) && s.state !== 'off' ? TVAPP[s.attributes.app_id] || '' : ''; }
+  // An open app counts as on while the room's soundbar hears the TV (it goes quiet 10 min after a pause); without one, while it is open.
+  _tvOn(id) {
+    if (!this._tvApp(id)) return false;
+    const bar = (Object.values(ROOMS).find((r) => r.media.some(([x]) => x === id))?.media || []).map(([x]) => this._st(x)).filter((x) => x?.attributes.source_list?.includes('TV'));
+    return !bar.length || bar.some((x) => x.state === 'playing');
   }
   // Previous, play/pause and next, only where the player takes them (a PlayStation takes none).
   _transport(id, name) {
-    const s = this._st(id), f = s?.attributes.supported_features || 0, on = s?.state === 'playing';
-    return TRANSPORT.filter(([, , , bits]) => (f & bits) === bits).map(([i, svc, l]) => `<button aria-label="${l || (on ? 'Pause' : 'Play')} ${esc(name)}" ${this._a(() => this._call('media_player.' + svc, { entity_id: id }))}><ha-icon icon="${i || (on ? 'mdi:pause' : 'mdi:play')}"></ha-icon></button>`).join('');
+    const s = this._st(id), f = s?.attributes.supported_features || 0, on = s?.state === 'playing', any = s?.state === 'on'; // a streamer only says 'on', so its button is play-pause
+    return TRANSPORT.filter(([, , , bits]) => (f & bits) === bits).map(([i, svc, l]) => `<button aria-label="${l || (any ? 'Play or pause' : on ? 'Pause' : 'Play')} ${esc(name)}" ${this._a(() => this._call('media_player.' + svc, { entity_id: id }))}><ha-icon icon="${i || (any ? 'mdi:play-pause' : on ? 'mdi:pause' : 'mdi:play')}"></ha-icon></button>`).join('');
   }
   _npTile(media) {
     if (!media.length) return '';
     const i = (this._npi || 0) % media.length, [n, id] = media[i], s = this._st(id), a = s.attributes, playing = s.state === 'playing', pic = a.entity_picture_local || a.entity_picture;
     const ctl = this._transport(id, n) + (media.length > 1 ? `<button class="np-more" aria-label="Show the next player" ${this._a(() => { this._npi = i + 1; this._render(); })}>${i + 1}/${media.length}</button>` : '');
-    return `<div class="hh-np"><button class="np-info" aria-label="${esc(n)} details" ${this._a(() => this._more(id))}><span class="np-art">${pic ? `<img src="${esc(pic)}" alt="">` : '<ha-icon icon="mdi:music"></ha-icon>'}</span>
-      <span class="np-txt"><b class="np-t ellip mq"><span>${esc(a.media_title || this._fmt(s))}</span></b><span class="muted small ellip mq"><span>${esc([a.media_artist, n].filter(Boolean).join(' · '))}</span></span></span></button>
+    return `<div class="hh-np"><button class="np-info" aria-label="${esc(n)} details" ${this._a(() => this._more(id))}><span class="np-art">${pic ? `<img src="${esc(pic)}" alt="">` : `<ha-icon icon="${this._tvApp(id) ? 'mdi:television-play' : 'mdi:music'}"></ha-icon>`}</span>
+      <span class="np-txt"><b class="np-t ellip mq"><span>${esc(a.media_title || this._tvApp(id) || this._fmt(s))}</span></b><span class="muted small ellip mq"><span>${esc([a.media_artist, n].filter(Boolean).join(' · '))}</span></span></span></button>
       ${ctl ? `<div class="np-ctl mini-btns">${ctl}</div>` : ''}</div>`;
   }
   _mediaRow(id, name, ctl) {
@@ -726,7 +737,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const a = s.attributes, playing = s.state === 'playing', active = playing || ['paused', 'buffering'].includes(s.state);
     // Volume bar on every player that can set volume (feature bit 4); greyed out while it is off.
     const canVol = (a.supported_features & 4) && s.state !== 'unavailable', vol = Math.round((a.volume_level ?? 0) * 100), idle = a.volume_level === undefined;
-    const sub = [this._fmt(s), a.media_title, a.media_artist].filter(Boolean).join(' · ');
+    const sub = [this._fmt(s), this._tvApp(id), a.media_title, a.media_artist].filter(Boolean).join(' · ');
     const power = !(a.supported_features & 4) && (a.supported_features & 384) === 384 && s.state !== 'unavailable', isOn = !['off', 'standby', 'unavailable'].includes(s.state);
     return `<div class="media ${playing ? 'on' : ''}">
       <div class="row-top"><button class="grow min0 who" ${this._a(() => this._more(id))}><span class="ico round"><ha-icon icon="${playing ? 'mdi:music' : power ? 'mdi:television' : 'mdi:speaker'}"></ha-icon></span><span class="min0"><div class="h3 ellip mq"><span>${esc(name)}</span></div><div class="muted tiny ellip mq"><span>${esc(sub)}</span></div></span></button>
@@ -781,12 +792,12 @@ class SpacefoxDashboardCard extends HTMLElement {
     const hl = this._health(), devN = hl.bat.length + hl.off.length;
     if (devN) alerts.push([hl.bat.length ? 'mdi:battery-low' : 'mdi:lan-disconnect', devN === 1 ? `${(hl.bat[0] || hl.off[0]).n} ${hl.bat.length ? 'battery low' : 'offline'}` : `${devN} devices need attention`, 'bad', () => this._nav(link('system'), true)]);
     const w = WEATHER ? st(this._wxId()) : null, cur = num(w?.attributes.temperature), as = ALARM ? st(ALARM) : null, alarm = as?.state || 'unknown';
-    // Now playing: every player in the house, whole-home groups first; a paused one stays 30 min so it can be resumed.
+    // Now playing: every player in the house, whole-home groups first, and the app open on a TV. A paused player leaves at once.
     const seen = new Set(), media = [...MEDIA_HOME, ...Object.values(ROOMS).flatMap((r) => r.media.map(([id, n]) => [n, id]))].filter(([, id]) => {
-      const m = st(id); if (seen.has(id) || !m || this._tvEcho(id) || !(m.state === 'playing' || (m.state === 'paused' && Date.now() - ms(m.last_changed) < 18e5))) return false;
+      const m = st(id); if (seen.has(id) || !m || this._tvEcho(id) || !(m.state === 'playing' || this._tvOn(id))) return false;
       const track = m.attributes.media_title ? `${m.attributes.media_title}|${m.attributes.media_artist || ''}` : null; if (track && seen.has(track)) return false;
       seen.add(id); if (track) seen.add(track); return true; })
-      .sort(([, x], [, y]) => { const real = (id) => { const m = st(id).attributes; return m.media_title && m.media_title !== m.source ? 0 : 1; }; return real(x) - real(y); }).slice(0, 4);
+      .sort(([, x], [, y]) => { const real = (id) => { const m = st(id).attributes; return this._tvApp(id) || (m.media_title && m.media_title !== m.source) ? 0 : 1; }; return real(x) - real(y); }).slice(0, 4);
     const ds = DOOR ? st(DOOR) : null, door = ds?.state === 'on', doorOff = !!DOOR && gone(ds?.state), armed = alarm.startsWith('armed');
     const chime = BELL ? st(BELL) : null, rang = !!chime && !gone(chime.state) && Date.now() - ms(chime.state) < 6e5;
     const alarmHot = ['triggered', 'pending'].includes(alarm);
@@ -1169,7 +1180,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const vals = [...(a.temp ? [[a.temp, tv !== null ? `${tv.toFixed(1)}°` : '–', lt, 'mdi:thermometer', 'Temperature']] : []), ...(a.hum ? [[a.hum, hu !== null ? `${Math.round(hu)}%` : '–', lh, 'mdi:water-percent', 'Humidity']] : []),
       ...(a.co2 ? [[a.co2, co !== null ? `${Math.round(co)} ppm` : '–', LEVELS.co2(co), 'mdi:molecule-co2', 'CO₂']] : [])];
     const cv = (r.covers || []).length ? this._coversPill(r.covers.map(([id]) => id)) : '';
-    const mp = r.media.filter(([id]) => !TVISH(id, this._hass.states[id])).filter(([id]) => { const m = st(id); return m && !this._tvEcho(id) && (m.state === 'playing' || (m.state === 'paused' && Date.now() - ms(m.last_changed) < 18e5)); }).map(([id, n]) => { const m = st(id), t = [m.attributes.media_artist, m.attributes.media_title].filter(Boolean).join(' - ');
+    const mp = r.media.filter(([id]) => !TVISH(id, this._hass.states[id])).filter(([id]) => { const m = st(id); return m && !this._tvEcho(id) && m.state === 'playing'; }).map(([id, n]) => { const m = st(id), t = [m.attributes.media_artist, m.attributes.media_title].filter(Boolean).join(' - ');
       return `<button class="rt-v mp" aria-label="${esc(n)}${t ? `: ${esc(t)}` : ''}" title="${esc(n)}${t ? ` · ${esc(t)}` : ''}" ${this._a(() => this._more(id))}><ha-icon icon="${m.state === 'playing' ? 'mdi:play' : 'mdi:pause'}"></ha-icon><span class="ellip mq"><span>${esc(t || n)}</span></span></button>`; }).join('');
     const back = () => { if (PUSHED) { PUSHED = false; history.back(); } else this._nav(link('home'), true); };
     const glance = `<section class="rtitle">${this._bareHeader() ? `<button class="back" aria-label="Back" ${this._a(back)}><ha-icon icon="mdi:chevron-left"></ha-icon></button>` : ''}<ha-icon class="rt-ico" icon="${a.icon}" style="color:${a.color}"></ha-icon><div class="grow min0"><div class="h1 ellip">${esc(a.name)}</div></div>
