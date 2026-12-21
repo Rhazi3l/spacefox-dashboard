@@ -163,5 +163,5 @@ These were each learned the hard way:
 - **Native `select` arrows** ignore the padding. Wrap the select in `.pick`, which draws its own.
 - **Dimming with `opacity`** drops text under 4.5:1. For an off state use `--muted` text and dim only the mark.
 - **Zones:** person zones are often named "Name - Work". Strip the prefix before showing the place.
-- **Media players:** a TV or console belongs in a room's Screens card. Speakers are what show as the small "playing" pill in the room header.
+- **Media players:** a TV or console belongs in a room's Screens card. Speakers are what show as the small "playing" pill in the room header. A soundbar on its TV input can report "playing" for minutes after the TV goes off, so it only counts while a screen in its room is on (`_tvEcho()`).
 - **Unscoped grid rules:** a desktop grid rule that isn't scoped to desktop leaks into phone layouts. Scope every layout rule to its breakpoint (1150 px and 700 px).

@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -701,6 +701,13 @@ class SpacefoxDashboardCard extends HTMLElement {
   }
   // Home hero tile for what is playing: art, track, room, transport. Tap the track for volume and the rest; with
   // more than one player, the counter steps through them.
+  // A soundbar on its TV input keeps saying "playing" for minutes after the TV goes off (Sonos, about 10). With every
+  // screen in its room off, it is not playing.
+  _tvEcho(id) {
+    if (this._st(id)?.attributes.source !== 'TV') return false;
+    const tv = (Object.values(ROOMS).find((r) => r.media.some(([x]) => x === id))?.media || []).filter(([x]) => TVISH(x, this._hass.states[x]));
+    return tv.length > 0 && tv.every(([x]) => ['off', 'standby', 'unavailable', 'unknown', undefined].includes(this._st(x)?.state));
+  }
   // Previous, play/pause and next, only where the player takes them (a PlayStation takes none).
   _transport(id, name) {
     const s = this._st(id), f = s?.attributes.supported_features || 0, on = s?.state === 'playing';
@@ -776,7 +783,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const w = WEATHER ? st(this._wxId()) : null, cur = num(w?.attributes.temperature), as = ALARM ? st(ALARM) : null, alarm = as?.state || 'unknown';
     // Now playing: every player in the house, whole-home groups first; a paused one stays 30 min so it can be resumed.
     const seen = new Set(), media = [...MEDIA_HOME, ...Object.values(ROOMS).flatMap((r) => r.media.map(([id, n]) => [n, id]))].filter(([, id]) => {
-      const m = st(id); if (seen.has(id) || !m || !(m.state === 'playing' || (m.state === 'paused' && Date.now() - ms(m.last_changed) < 18e5))) return false;
+      const m = st(id); if (seen.has(id) || !m || this._tvEcho(id) || !(m.state === 'playing' || (m.state === 'paused' && Date.now() - ms(m.last_changed) < 18e5))) return false;
       const track = m.attributes.media_title ? `${m.attributes.media_title}|${m.attributes.media_artist || ''}` : null; if (track && seen.has(track)) return false;
       seen.add(id); if (track) seen.add(track); return true; })
       .sort(([, x], [, y]) => { const real = (id) => { const m = st(id).attributes; return m.media_title && m.media_title !== m.source ? 0 : 1; }; return real(x) - real(y); }).slice(0, 4);
@@ -1162,7 +1169,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const vals = [...(a.temp ? [[a.temp, tv !== null ? `${tv.toFixed(1)}°` : '–', lt, 'mdi:thermometer', 'Temperature']] : []), ...(a.hum ? [[a.hum, hu !== null ? `${Math.round(hu)}%` : '–', lh, 'mdi:water-percent', 'Humidity']] : []),
       ...(a.co2 ? [[a.co2, co !== null ? `${Math.round(co)} ppm` : '–', LEVELS.co2(co), 'mdi:molecule-co2', 'CO₂']] : [])];
     const cv = (r.covers || []).length ? this._coversPill(r.covers.map(([id]) => id)) : '';
-    const mp = r.media.filter(([id]) => !TVISH(id, this._hass.states[id])).filter(([id]) => { const m = st(id); return m && (m.state === 'playing' || (m.state === 'paused' && Date.now() - ms(m.last_changed) < 18e5)); }).map(([id, n]) => { const m = st(id), t = [m.attributes.media_artist, m.attributes.media_title].filter(Boolean).join(' - ');
+    const mp = r.media.filter(([id]) => !TVISH(id, this._hass.states[id])).filter(([id]) => { const m = st(id); return m && !this._tvEcho(id) && (m.state === 'playing' || (m.state === 'paused' && Date.now() - ms(m.last_changed) < 18e5)); }).map(([id, n]) => { const m = st(id), t = [m.attributes.media_artist, m.attributes.media_title].filter(Boolean).join(' - ');
       return `<button class="rt-v mp" aria-label="${esc(n)}${t ? `: ${esc(t)}` : ''}" title="${esc(n)}${t ? ` · ${esc(t)}` : ''}" ${this._a(() => this._more(id))}><ha-icon icon="${m.state === 'playing' ? 'mdi:play' : 'mdi:pause'}"></ha-icon><span class="ellip mq"><span>${esc(t || n)}</span></span></button>`; }).join('');
     const back = () => { if (PUSHED) { PUSHED = false; history.back(); } else this._nav(link('home'), true); };
     const glance = `<section class="rtitle">${this._bareHeader() ? `<button class="back" aria-label="Back" ${this._a(back)}><ha-icon icon="mdi:chevron-left"></ha-icon></button>` : ''}<ha-icon class="rt-ico" icon="${a.icon}" style="color:${a.color}"></ha-icon><div class="grow min0"><div class="h1 ellip">${esc(a.name)}</div></div>
