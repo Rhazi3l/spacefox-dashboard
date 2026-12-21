@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -600,6 +600,8 @@ class SpacefoxDashboardCard extends HTMLElement {
   // "Go somewhere for more" buttons are icon-only, one icon per kind of destination, the same on every card:
   // history = a chart of past readings, log = a list of what happened, settings = where it is configured, open = another dashboard.
   _go(type, act, label) { const [icon, word] = GO[type]; return `<button class="chip ibtn" aria-label="${esc(label || word)}" title="${esc(word)}" ${this._a(act)}><ha-icon icon="${icon}"></ha-icon></button>`; }
+  // Home headline on a normal day: a greeting by time of day (no name: the people tiles sit right under it). Anything that needs attention replaces it.
+  _greet() { const h = new Date().getHours(); return `Good ${h >= 5 && h < 12 ? 'morning' : h >= 12 && h < 18 ? 'afternoon' : 'evening'}`; }
   _head(icon, title, right = '', { count, all, info } = {}) {
     return `<div class="head"><ha-icon class="hico" icon="${icon}" style="color:${this._hc || ACCENT}"></ha-icon><div class="h2 grow" role="heading" aria-level="2">${esc(title)}${count !== undefined && count !== null ? `<span class="hcnt">${count}</span>` : ''}${info ? `<span class="info" tabindex="0" role="img" aria-label="${esc(info)}" title="${esc(info)}">i</span>` : ''}</div>${right}${all ? this._go(...all) : ''}</div>`;
   }
@@ -735,10 +737,10 @@ class SpacefoxDashboardCard extends HTMLElement {
     const since = (t) => { const d0 = new Date().setHours(0, 0, 0, 0); return !Number.isFinite(t) ? '' : t >= d0 ? `Since ${hhmm(t)}` : t >= d0 - 864e5 ? `Since yesterday ${hhmm(t)}` : `Since ${dayLabel(t)}`; };
     const nsec = (ALARM ? 1 : 0) + (DOOR ? 1 : 0), hcols = ['minmax(0,1fr)', media.length && 'minmax(190px,240px)', nsec && 'minmax(190px,240px)', WEATHER && 'minmax(140px,170px)'].filter(Boolean).join(' ');
     return `<section class="panel hhero ${media.length ? 'has-np' : ''} ${nsec ? (nsec === 1 ? 'one-sec' : '') : 'no-sec'} ${WEATHER ? '' : 'no-wx'}" style="--hcols:${hcols}">
-        <div class="hh-l"><div class="who">${PEOPLE.map(([n, id, pid]) => { const inH = this._isHome([n, id, pid]), z = st(pid)?.state, zn = !inH && z && !['not_home', 'home', 'unknown', 'unavailable'].includes(z) ? z.replace(/^.* - /, '') : '';
+        <div class="hh-l"><div class="hh-hd">${head ? head.act ? `<button class="h2 hl ${head.tone}" ${this._a(head.act)}>${esc(head.t)}</button>` : `<div class="h2 hl">${esc(head.t)}</div>` : `<div class="h2 hl">${esc(this._greet())}</div>`}${(() => { const l = THEME === 'light'; return `<button class="thm" aria-label="Switch to ${l ? 'dark' : 'light'} mode" title="${l ? 'Dark' : 'Light'} mode" ${this._a(() => this._setTheme(l ? 'dark' : 'light'))}><ha-icon icon="${l ? 'mdi:weather-night' : 'mdi:white-balance-sunny'}"></ha-icon></button>`; })()}</div><div class="who">${PEOPLE.map(([n, id, pid]) => { const inH = this._isHome([n, id, pid]), z = st(pid)?.state, zn = !inH && z && !['not_home', 'home', 'unknown', 'unavailable'].includes(z) ? z.replace(/^.* - /, '') : '';
             const ic = inH ? 'mdi:home' : /work|office|school/i.test(zn) ? 'mdi:briefcase' : 'mdi:map-marker-outline', where = inH ? 'Home' : zn || 'Away';
-            return `<span class="pw ${inH ? 'home' : /work|office|school/i.test(zn) ? 'work' : 'away'}" title="${esc(n)}: ${esc(where)}"><span class="pp">${esc(n[0])}</span><span class="pw-t"><span class="pw-n">${esc(n)}</span><span class="pw-s"><ha-icon icon="${ic}"></ha-icon><span class="pw-w">${esc(where)}</span></span></span></span>`; }).join('')}${(() => { const l = THEME === 'light'; return `<button class="thm" aria-label="Switch to ${l ? 'dark' : 'light'} mode" title="${l ? 'Dark' : 'Light'} mode" ${this._a(() => this._setTheme(l ? 'dark' : 'light'))}><ha-icon icon="${l ? 'mdi:weather-night' : 'mdi:white-balance-sunny'}"></ha-icon></button>`; })()}</div>
-          <div class="hh-top">${!head ? '' : head.act ? `<button class="h2 hl ${head.tone}" ${this._a(head.act)}>${esc(head.t)}</button>` : `<div class="h2 hl">${esc(head.t)}</div>`}${alerts.length || head ? '' : '<div class="now"><span class="nchip ok"><ha-icon icon="mdi:check-circle-outline"></ha-icon>All good</span></div>'}${(() => { const on = [];
+            return `<span class="pw ${inH ? 'home' : /work|office|school/i.test(zn) ? 'work' : 'away'}" title="${esc(n)}: ${esc(where)}"><span class="pp">${esc(n[0])}</span><span class="pw-t"><span class="pw-n">${esc(n)}</span><span class="pw-s"><ha-icon icon="${ic}"></ha-icon><span class="pw-w">${esc(where)}</span></span></span></span>`; }).join('')}</div>
+          <div class="hh-top">${(() => { const on = [];
             if (lightsOn) on.push(['mdi:lightbulb-group', `${lightsOn} ${lightsOn === 1 ? 'light' : 'lights'} on`, () => { this._lsheet = !this._lsheet; this._render(); }, 'lt']);
             const fans = Object.entries(ROOMS).flatMap(([v, r]) => r.fans.filter(([id]) => st(id)?.state === 'on').map(([id]) => [v, id]));
             if (fans.length) on.push(['mdi:fan', fans.length === 1 ? `${this._name(fans[0][1])} on` : `${fans.length} fans on`, () => this._room(fans[0][0], 'fans')]);
@@ -748,7 +750,7 @@ class SpacefoxDashboardCard extends HTMLElement {
         ${this._npTile(media)}
         ${ALARM ? `<button class="hh-i ${alarmIssue ? 'bad' : ''} ${alarmHot ? 'urgent' : ''}" aria-haspopup="dialog" ${this._a(() => this._openSheet('alarm'))}><ha-icon icon="${alarmHot ? 'mdi:shield-alert-outline' : armed ? 'mdi:shield-lock-outline' : 'mdi:shield-outline'}"></ha-icon><div><b>${esc(mode)}</b><span class="muted small">${as && !gone(alarm) ? since(ms(as.last_changed)) : ''}</span></div></button>` : ''}
         ${DOOR ? `<button class="hh-i ${doorIssue ? 'bad' : ''} ${door && armed ? 'urgent' : ''}" aria-haspopup="dialog" ${this._a(() => this._openSheet('door'))}><ha-icon icon="${door ? 'mdi:door-open' : 'mdi:door-closed'}"></ha-icon><div><b>${doorOff ? 'Door offline' : door ? 'Door open' : 'Door closed'}</b><span class="muted small">${rang ? `Doorbell ${rel(chime.state)}` : ds && !doorOff ? since(ms(ds.last_changed)) : ''}</span></div></button>` : ''}
-        ${WEATHER ? `<button class="hh-i wx tall" ${this._a(() => this._more(this._wxId()))} aria-label="Weather details">${this._wx(w?.state, 60)}<div><b class="wx-t">${r0(cur)}°</b><b>${w ? esc(this._fmt(w)) : ''}</b>${day ? `<span class="muted small">${esc(this._rain())}</span><span class="muted small">High ${r0(day.temperature)}° · low ${r0(day.templow)}°</span>` : `<span class="muted small">Wind ${r0(w?.attributes.wind_speed)} ${esc(w?.attributes.wind_speed_unit || '')}</span>`}</div></button>` : ''}
+        ${WEATHER ? `<button class="hh-i wx tall" ${this._a(() => this._more(this._wxId()))} aria-label="Weather details">${this._wx(w?.state, 60)}<div><span class="wx-l"><b class="wx-t">${r0(cur)}°</b><b>${w ? esc(this._fmt(w)) : ''}</b></span>${day ? `${this._rain() ? `<span class="muted small">${esc(this._rain())}</span>` : ''}<span class="muted small">High ${r0(day.temperature)}° · low ${r0(day.templow)}°</span>` : `<span class="muted small">Wind ${r0(w?.attributes.wind_speed)} ${esc(w?.attributes.wind_speed_unit || '')}</span>`}</div></button>` : ''}
       </section>
       ${this._lightSheet(byArea, onIds)}
       <div class="rooms home" style="--rn:${rn(AREAS.length)}">${AREAS.map((a) => {
@@ -789,7 +791,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     if (i > 0 && i < 3) return `${prob ? 'Rain likely' : 'Rain'} from ${at(hr[i])}`;
     if (i >= 3) return `Dry until ${at(hr[i])}`;
     const p = prob ? Math.max(...hr.slice(0, 3).map((f) => f.precipitation_probability || 0)) : 0;
-    return p >= 30 ? `Chance of rain (${p}%)` : 'No rain expected';
+    return p >= 30 ? `Chance of rain (${p}%)` : ''; // a dry day says nothing
   }
   // Every lamp by room: tap one to switch it, or turn them all off. Always in the page so it can slide open.
   _lightSheet(byArea, onIds) {
@@ -1714,7 +1716,9 @@ button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6p
   .hhero.hhero{padding:10px 12px}.pw{height:32px}.hh-l{gap:8px}.hh-top>*{white-space:nowrap}
   .hhero.hhero>.hh-l,.hhero.hhero>.hh-np,.hhero.hhero>.hh-i.wx.tall{grid-column:auto;grid-row:1 / span 2}
   .hhero.hhero>.hh-i:not(.tall){grid-column:auto}
-  .hhero.hhero>.hh-np{flex-direction:column;align-items:stretch}.hh-np .np-info{flex-direction:column;align-items:flex-start}.hh-np .np-ctl{justify-content:center}
+  .hhero.hhero>.hh-np{flex-direction:column;align-items:stretch;justify-content:center;gap:8px}.hh-np .np-info{flex-direction:column;align-items:center;text-align:center;gap:6px}.hh-np .np-txt{align-items:stretch;width:100%;min-width:0}.hh-np .np-txt>*{max-width:100%}.hh-np .np-art{width:44px;height:44px}.hh-np .np-ctl{justify-content:center}
+  .hh-np .np-info{flex:none}
+  .hh-l .who .pw.pw{padding:5px 10px 5px 5px;gap:7px}.hh-l .who .pw.pw .pp{width:26px;height:26px;font-size:var(--fs-s)}.hh-l .who.who{gap:6px;flex-wrap:nowrap}.pw .pw-n{font-size:var(--fs-s)}
   .hhero.hhero>.hh-i.wx.tall{flex-direction:column;text-align:center;justify-content:center;gap:2px}.hh-i.wx.tall>div{align-items:center}
   .rooms.home{grid-template-columns:repeat(4,minmax(0,1fr))}.rm-vals{flex-wrap:nowrap;gap:7px;white-space:nowrap;overflow:hidden}.rm-vals>div{display:inline-flex;align-items:center;gap:1px;min-width:0}.rm-vals .rv-ico{--mdc-icon-size:14px;margin-right:1px}
   .hh-top{gap:6px}}
@@ -1757,13 +1761,32 @@ button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6p
 @media (orientation:landscape) and (max-height:500px){:host{--pad:12px;--pad-in:10px;--pill:32px}}
 .panel.panel,.gx.gx,.hhero.hhero,.room.room{padding:var(--pad)}
 .hh-i.hh-i,.hh-i.tall.tall,.hh-np.hh-np,.atile.atile{padding:var(--pad-in)}
-:is(.rt-v,.nchip,.chip,.pw,.fchip,.lamp,.rsw){min-height:var(--pill);height:var(--pill);padding-top:0;padding-bottom:0;padding-left:12px;padding-right:12px}
+:is(.rt-v,.nchip,.chip,.fchip,.lamp,.rsw){min-height:var(--pill);height:var(--pill);padding-top:0;padding-bottom:0;padding-left:12px;padding-right:12px}
 .rtitle .rnow .nchip{min-height:var(--pill)}
-.pw.pw{padding-left:5px}.chip.ibtn.ibtn{width:var(--pill);padding:0}
+.chip.ibtn.ibtn{width:var(--pill);padding:0}
 /* Desktop top card: playing lies flat (picture beside the text) and the weather icon is smaller, so the card is no taller than it needs to be */
 @container sf (min-width:1151px){
   .hh-np .np-info{flex-direction:row;align-items:center;gap:10px}.hh-np{justify-content:center;gap:10px}
   .hhero .hh-i.wx.tall{gap:2px;line-height:1.3}.hhero .hh-i.wx.tall svg{width:34px;height:34px}}
+/* v193: Home top card left column reads top down: headline (greeting, or what needs attention) with the theme button, people tiles, then what is on */
+.hh-l.hh-l{justify-content:flex-start;gap:10px}.hh-l .who.who{padding-right:0}
+.hh-hd{display:flex;align-items:center;gap:8px;min-height:32px}.hh-hd .hl{flex:1;margin:0;text-align:left}.hh-hd>.thm{position:static;order:-1;margin:0}
+.pw.pw{height:auto;min-height:0;padding:8px 14px 8px 8px;gap:10px;border-radius:var(--r2);align-items:center}
+.pw.pw .pp{width:32px;height:32px;font-size:var(--fs-b)}
+.pw .pw-t.pw-t{display:flex;flex-direction:column;align-items:flex-start;gap:1px;line-height:1.25}
+.pw .pw-s{font-size:var(--fs-s)}.pw .pw-s ha-icon{--mdc-icon-size:14px}
+.hh-top:empty{display:none}
+/* v194: desktop top card is one row: alarm and door sit side by side instead of stacked, so the card is only as tall as its tallest tile */
+@container sf (min-width:1151px){
+  .hhero.hhero{grid-auto-flow:column;grid-template-rows:auto;grid-template-columns:minmax(0,1fr) repeat(2,minmax(150px,190px)) minmax(130px,160px)}
+  .hhero.hhero.has-np{grid-template-columns:minmax(0,1fr) minmax(190px,240px) repeat(2,minmax(150px,190px)) minmax(130px,160px)}
+  .hhero.hhero.hhero>*{grid-row:1 / span 1;grid-column:auto}.hh-hd{min-height:28px}
+  .hhero>.hh-i:not(.tall){flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px}.hhero>.hh-i:not(.tall)>div{align-items:center}
+  .hhero.hhero{grid-template-columns:minmax(0,1fr) repeat(3,minmax(120px,150px))}
+  .hhero.hhero.has-np{grid-template-columns:minmax(0,1fr) minmax(200px,250px) repeat(3,minmax(120px,150px))}
+  .hh-np.hh-np .np-art{width:56px;height:56px;border-radius:12px}.hh-np.hh-np .np-ctl button{width:38px;height:38px}.hh-np.hh-np{gap:12px}.hh-np.hh-np .np-info{justify-content:center;align-self:stretch}
+  .hhero .hh-i.wx.tall.tall{flex-direction:column;text-align:center;justify-content:center;gap:6px}.hhero .hh-i.wx.tall>div{align-items:center}.hhero .hh-i.wx.tall svg{width:40px;height:40px;margin:0;flex:none}}
+.hh-i .wx-l .wx-t.wx-t{font-size:inherit!important;line-height:inherit}.wx-l{display:inline-flex;align-items:baseline;gap:5px;flex-wrap:wrap;justify-content:center}
 
 @media (min-width:1151px){.hhero,.hhero.has-np,.hhero:not(.has-np){grid-template-columns:var(--hcols)}.hhero.one-sec>.hh-i:not(.tall){grid-row:1 / span 2}}
 @media (min-width:1151px){.rooms{grid-template-columns:repeat(var(--rn,4),minmax(0,1fr))}}

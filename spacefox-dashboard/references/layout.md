@@ -10,17 +10,14 @@ The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System
 
 ## Home: "Is everything all right, and what's on?"
 
-1. **Hero card.**
-   - **Left column, top row:** people as compact one-line chips (initial, name, place), the theme button at the far right
-   - **Left column, then:**
-     - the status: "All good" (a green chip), or a headline for the alarm, door or doorbell; it shows only while that state lasts
+1. **Hero card.** One row on desktop: the left column, then playing, alarm, door and weather tiles side by side.
+   - **Left column, top down:**
+     - the theme button, then the headline: "Good morning", "Good afternoon" or "Good evening" (no name: the people sit right under it), replaced by the alarm, door or doorbell headline while that state lasts
+     - people as small square tiles: initial, name, and the place under the name
      - On now chips: "N lights on" opens the lights sheet; fans that are running
      - issues: rooms too hot, cold, humid or stuffy; low batteries; offline devices
-   - **Right side:**
-     - Now playing (only while something plays)
-     - alarm and door tiles stacked
-     - a tall weather tile
-   - **Phone:** two columns. Alarm and door on the left, weather on the right. **Phone landscape:** one row (people, playing, alarm and door, weather) and four room cards across.
+   - **Right side (desktop):** Now playing (only while something plays; cover beside the title, buttons under it), then alarm, door and weather as three equal centred tiles: icon on top, one bold line ("Alarm off", "6° Cloudy"), one muted line ("Since 07:28", the high and low). The rain line appears only when rain is coming.
+   - **Phone:** two columns. Alarm and door on the left, weather on the right. **Phone landscape:** one row (people, playing, alarm and door stacked, weather) and four room cards across; people tiles get smaller so both fit side by side.
 2. **Room cards.** Equal cards, one row of up to four on desktop and two per row on phones. Each shows:
    - room name and icon in the room colour
    - one line of readings: temperature, humidity, CO₂ only when it's off, curtains as Open, Closed or their position in %
