@@ -70,10 +70,11 @@ The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System
 ## System: "Does anything need fixing?"
 
 - **Glance tiles:** low batteries, offline devices, updates, and log errors (admins) or automations run in 24 h (everyone else).
+  When every one of them is zero, a single green All clear tile replaces them, so a healthy house reads as one line.
 - **Panels:**
   - Needs attention
   - Log errors
-  - Automations in the last 24 h
+  - Automations in the last 24 h (long names wrap to two lines instead of being cut)
   - Quiet automations: automations that didn't run in 7 days, and ones turned off
 
 ## Adding something new
