@@ -11,17 +11,17 @@ dashboard: spacefox-home   # this dashboard's url_path, for links between pages
 ## Rooms
 
 ```yaml
-rooms:                     # which areas, in this order. Default: every indoor area with a sensor or a light
+rooms:                     # which areas, in this order. Default: every indoor area with anything to show
   - living_room            # an area_id on its own is enough
   - area: bedroom
     name: Bedroom          # default: the area name
     icon: mdi:bed          # default: the area icon
     view: bedroom          # the view path; default: area_id with - for _
     color: var(--c-4)      # default: --c-1..--c-4 in turn; any token or hex
-    temperature: sensor.bedroom_temperature   # default: the area's first temperature sensor
+    temperature: sensor.bedroom_temperature   # pins one sensor; default: every temperature sensor in the area, averaged
     humidity: sensor.bedroom_humidity
-    co2: sensor.bedroom_co2
-    battery: sensor.bedroom_sensor_battery    # default: the temperature sensor's sibling battery
+    co2: sensor.bedroom_co2                   # default: every CO₂ sensor in the area, highest shown
+    battery: sensor.bedroom_sensor_battery    # default: the lowest battery among the room's climate sensors
     camera: camera.bedroom                    # default: the area's first camera
     lights: [light.bed, light.bedside]        # default: every light in the area
     fans: [fan.bedroom]                       # default: every fan in the area
@@ -30,7 +30,15 @@ rooms:                     # which areas, in this order. Default: every indoor a
     exclude: [light.night_light]              # drop entities from discovery
 ```
 
-Discovery skips areas whose name says outdoors (outside, garden, yard, patio, balcony, terrace). Their temperature sensor becomes the outdoor reading.
+Without `rooms`, every area is a room, so a new area in Home Assistant gets a Home card, a Climate card and a room page by itself. Discovery skips areas whose name says outdoors (outside, garden, yard, patio, balcony, terrace); their temperature sensor becomes the outdoor reading. To leave other areas out, list them:
+
+```yaml
+exclude_areas: [garage, loft]
+```
+
+A room with several sensors of one kind combines them on Home and the room page: temperature and humidity averaged, CO₂ the highest, battery the lowest. Climate shows each sensor as its own line and meter. A sensor that belongs to a fan, TV, lamp or other appliance is ignored, since it measures the device rather than the room. Pin one with `temperature`, `humidity` or `co2` when the average misleads (a sensor by a radiator, say).
+
+A room without its own dashboard view opens inside the current view (`?room=<area_id>`), so no view has to be added for it.
 
 ## People and presence
 

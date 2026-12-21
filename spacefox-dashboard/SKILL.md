@@ -53,7 +53,7 @@ Ask the owner to set the token as an environment variable in their own terminal,
 
 Read it, then sort out what needs a decision:
 
-- **A room with two temperature or humidity sensors.** Pick the one in the middle of the room (not a radiator valve, not a phone), and write it as `temperature:` in that room's entry.
+- **A room with two temperature or humidity sensors.** The card averages them (CO₂ shows the highest, battery the lowest) and Climate draws each one. Ask whether one is misplaced (a radiator valve, a sunny sill); if so, pin the other as `temperature:` in that room's entry.
 - **Lights without an area.** The card only shows lights that have an area. Suggest the owner assigns one in Settings, Areas, or leave them out. Light groups belong without an area, so a group isn't counted twice.
 - **Outdoor temperature.** Prefer a real outdoor sensor over a weather-service figure. Never pick a mean, dew point, wind chill or "feels like" value.
 - **Presence.** `person.*` is used by default. If the owner already has steadier per-person presence sensors (Wi-Fi plus GPS, for example), use those as `presence:`.
@@ -63,7 +63,7 @@ Read it, then sort out what needs a decision:
 
 Ask only what changes the result, and put your pick first. Typical questions:
 
-1. **Rooms:** which rooms, in what order? Default: every indoor area that has a sensor or a light, in registry order.
+1. **Rooms:** which rooms, in what order? Default: every indoor area with anything to show, in registry order. An area added later appears by itself (it opens inside the current view as `?room=<area>`), so leaving `rooms` out keeps the dashboard following Home Assistant; `exclude_areas` drops areas instead.
 2. **Name and place:** the dashboard name and `url_path`, and whether it shows in the sidebar. Default: "SpaceFox", `spacefox-home`, shown.
 3. **Locale and units:** only if the discovered hints look wrong, for example a UK house set to USD.
 
