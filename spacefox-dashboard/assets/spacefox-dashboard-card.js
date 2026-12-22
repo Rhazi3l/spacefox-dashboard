@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.6.1';
+const VERSION = '1.6.2';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -733,13 +733,15 @@ class SpacefoxDashboardCard extends HTMLElement {
     if (this._st(id)?.attributes.source !== 'TV') return false;
     const room = Object.values(ROOMS).find((r) => r.media.some(([x]) => x === id))?.media || [];
     const tv = room.filter(([x]) => TVISH(x, this._hass.states[x])).map(([x]) => this._st(x)).filter((x) => x && !['off', 'standby', 'unavailable', 'unknown'].includes(x.state));
-    return room.length > 1 && (!tv.length || tv.some((x) => x.state === 'playing' || this._tvApp(x.entity_id) || TVHOME.test(x.attributes.app_id || '')));
+    return room.length > 1 && (!tv.length || tv.some((x) => x.state === 'playing' || this._tvApp(x.entity_id) || TVHOME.test(this._appId(x.entity_id))));
   }
-  _tvApp(id) { const s = this._st(id); return s && !gone(s.state) && s.state !== 'off' ? TVAPP[s.attributes.app_id] || '' : ''; }
+  // The open app. Some Chromecasts name their own remote service instead; then the ADB title sensor knows the real one.
+  _appId(id) { const a = this._st(id)?.attributes.app_id || ''; return a === 'com.google.android.tv.remote.service' ? this._st(id.replace(/^media_player\.(.+?)(_remote)?$/, 'sensor.$1_playing'))?.attributes.app_id || a : a; }
+  _tvApp(id) { const s = this._st(id); return s && !gone(s.state) && s.state !== 'off' ? TVAPP[this._appId(id)] || '' : ''; }
   // Title and play state read off the streamer over ADB (sensor.<tv>_playing, optional, see references/tv-titles.md). Null when there is
   // no such sensor or it speaks for another app. Its text is "title, subtitle, null": Nuvio's subtitle starts S1:E1, YouTube's is "channel • views • date".
   _tvNow(id) {
-    const s = this._st(id.replace(/^media_player\.(.+?)(_remote)?$/, 'sensor.$1_playing')), app = this._st(id)?.attributes.app_id;
+    const s = this._st(id.replace(/^media_player\.(.+?)(_remote)?$/, 'sensor.$1_playing')), app = this._appId(id);
     if (!s || gone(s.state) || !app || s.attributes.app_id !== app) return null;
     const d = (s.attributes.description || '').replace(/(, null)+$/, ''), m = d.match(/^(.*?), (S\d+:?\s?E\d+.*)$/) || d.match(/^(.*), ([^,•]*) •.*$/) || (app === 'com.nuvio.tv' && d.match(/^(.+), (\d{4})$/)) || null;
     const now = { play: ['playing', 'buffering'].includes(s.state), paused: s.state === 'paused', title: m ? m[1] : d === 'null' ? '' : d, sub: m ? m[2] : '' }, pos = num(s.attributes.position);

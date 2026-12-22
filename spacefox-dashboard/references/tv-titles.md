@@ -52,12 +52,13 @@ template:
       - condition: template
         value_template: >-
           {{ trigger.id != 'tick' or state_attr('media_player.living_room_tv_remote', 'app_id')
-             in ['org.smarttube.beta', 'org.smarttube.stable', 'com.nuvio.tv'] }}
+             in ['org.smarttube.beta', 'org.smarttube.stable', 'com.nuvio.tv', 'com.google.android.tv.remote.service'] }}
     actions:
       - variables:
-          app: "{{ state_attr('media_player.living_room_tv_remote', 'app_id') or '' }}"
+          remote_app: "{{ state_attr('media_player.living_room_tv_remote', 'app_id') or '' }}"
+          # Some Chromecasts name their own remote service as the open app, so the real one is read over ADB
           poll: >-
-            {{ app in ['org.smarttube.beta', 'org.smarttube.stable', 'com.nuvio.tv']
+            {{ remote_app in ['org.smarttube.beta', 'org.smarttube.stable', 'com.nuvio.tv', 'com.google.android.tv.remote.service']
                and has_value('media_player.living_room_tv_adb') }}
       - if: "{{ poll }}"
         then:
@@ -67,9 +68,10 @@ template:
               entity_id: media_player.living_room_tv_adb
             data:
               # `echo end`: an empty answer would leave the previous one in place
-              command: "dumpsys media_session | grep -A12 package={{ app }} | grep -E 'state=Play|metadata:'; cut -d. -f1 /proc/uptime; echo end"
+              command: "A=$(dumpsys window | grep -m1 mCurrentFocus | sed 's/.* u0 //; s/[/}].*//'); echo app=$A; dumpsys media_session | grep -A12 package=${A:-none} | grep -E 'state=Play|metadata:'; cut -d. -f1 /proc/uptime; echo end"
       - variables:
           out: "{{ (state_attr('media_player.living_room_tv_adb', 'adb_response') or '') if poll else '' }}"
+          app: "{{ (out | regex_findall('app=([a-zA-Z0-9_.]+)') | first | default('')) if poll else remote_app }}"
           yt: null
       # Thumbnail and length, asked once per SmartTube video; no title in the call, so none reaches the recorder
       - if: >-
@@ -86,7 +88,7 @@ template:
         unique_id: living_room_tv_playing
         icon: mdi:television-play
         # playing, paused, ... or off (app open, nothing loaded); unknown = not one of these apps, or no ADB
-        state: "{{ (out | regex_findall('state=([A-Z_]+)[(]') | first | default('off') | lower) if poll else none }}"
+        state: "{{ (out | regex_findall('state=([A-Z_]+)[(]') | first | default('off') | lower) if poll and app in ['org.smarttube.beta', 'org.smarttube.stable', 'com.nuvio.tv'] else none }}"
         attributes:
           app_id: "{{ app }}"
           description: "{{ out | regex_findall('description=(.*)') | first | default('') }}"
