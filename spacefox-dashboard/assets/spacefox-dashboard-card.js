@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -191,7 +191,7 @@ const LIVE = new Set();
 const TVAPP = { 'com.nuvio.tv': 'Nuvio', 'org.smarttube.beta': 'SmartTube', 'org.smarttube.stable': 'SmartTube', 'com.google.android.youtube.tv': 'YouTube', 'com.netflix.ninja': 'Netflix', 'com.disney.disneyplus': 'Disney+', 'com.amazon.amazonvideo.livingroom': 'Prime Video', 'com.plexapp.android': 'Plex' };
 // How far into a video. The TV reports the position, never the length; a usual length comes from the lookup below.
 const dur = (s) => (s < 3600 ? '' : `${Math.floor(s / 3600)} h `) + `${Math.floor(s % 3600 / 60)} min`;
-const into = (s, len, exact) => s === null ? '' : len ? `${s < 3600 && len < 3600 ? Math.floor(s / 60) : dur(s)} of ${exact ? '' : 'about '}${dur(len)}` : s < 60 ? 'Just started' : `${dur(s)} in`;
+const into = (s, len, exact) => s === null ? '' : len ? s < 60 ? `Just started · ${exact ? '' : 'about '}${dur(len)}` : `${s < 3600 && len < 3600 ? Math.floor(s / 60) : dur(s)} of ${exact ? '' : 'about '}${dur(len)}` : s < 60 ? 'Just started' : `${dur(s)} in`;
 // Poster and usual length for a Nuvio title, from Cinemeta (Nuvio's own default catalogue, no key). Exact name only, a film
 // also by year, so a wrong poster never shows. One lookup per title and device, kept 30 days; a miss is retried after a day.
 const ART = new Map(), CINEMETA = 'https://v3-cinemeta.strem.io';
@@ -765,7 +765,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     if (!media.length) return '';
     const i = (this._npi || 0) % media.length, [n, id] = media[i], s = this._st(id), a = s.attributes, playing = s.state === 'playing', tv = this._tvNow(id), pic = a.entity_picture_local || a.entity_picture || tv?.pic;
     const ctl = this._transport(id, n) + (media.length > 1 ? `<button class="np-more" aria-label="Show the next player" ${this._a(() => { this._npi = i + 1; this._render(); })}>${i + 1}/${media.length}</button>` : '');
-    return `<div class="hh-np"><button class="np-info" aria-label="${esc(n)} details" ${this._a(() => this._more(id))}><span class="np-art ${tv?.exact ? 'wide' : ''}">${pic ? `<img src="${esc(pic)}" alt="" referrerpolicy="no-referrer">` : `<ha-icon icon="${this._tvApp(id) ? 'mdi:television-play' : 'mdi:music'}"></ha-icon>`}</span>
+    return `<div class="hh-np"><button class="np-info" aria-label="${esc(n)} details" ${tv?.title ? 'aria-haspopup="dialog"' : ''} ${this._a(() => { if (tv?.title) { this._tvId = id; this._openSheet('tv'); } else this._more(id); })}><span class="np-art ${tv?.exact ? 'wide' : ''}">${pic ? `<img src="${esc(pic)}" alt="" referrerpolicy="no-referrer">` : `<ha-icon icon="${this._tvApp(id) ? 'mdi:television-play' : 'mdi:music'}"></ha-icon>`}</span>
       <span class="np-txt"><b class="np-t ellip mq"><span>${esc(a.media_title || tv?.title || this._tvApp(id) || this._fmt(s))}</span></b><span class="muted small ellip mq"><span>${esc((tv?.title ? [tv.at, tv.sub, this._tvApp(id), media.length > 1 && n] : [a.media_artist, n]).filter(Boolean).join(' · '))}</span></span>${tv?.pct != null ? `<span class="np-bar" aria-hidden="true"><i style="width:${tv.pct}%"></i></span>` : ''}</span></button>
       ${ctl ? `<div class="np-ctl mini-btns">${ctl}</div>` : ''}</div>`;
   }
@@ -877,7 +877,7 @@ class SpacefoxDashboardCard extends HTMLElement {
       }).join('')}</div>
       <div class="slot">${this._dayPanel()}</div>`;
   }
-  // Home sheets: the front door and the alarm. Drawn last in the page so opening one never shifts the cards under it.
+  // Home sheets: the front door, the alarm and what the TV plays. Drawn last in the page so opening one never shifts the cards under it.
   _sheetHtml() {
     const k = this._sheet; if (!k || this._page !== 'home') return '';
     const x = `<button class="chip ibtn" aria-label="Close" ${this._a(() => this._closeSheet())}><ha-icon icon="mdi:close"></ha-icon></button>`;
@@ -887,11 +887,21 @@ class SpacefoxDashboardCard extends HTMLElement {
       inner = `${this._head('mdi:doorbell-video', 'Front door', x)}
         <div class="grid-checks two">${this._check(v === 'on' ? 'mdi:door-open' : 'mdi:door-closed', 'Door', gone(v) ? 'Offline' : `${v === 'on' ? 'Open' : 'Closed'} ${rel(ds.last_changed)}`, undefined, () => this._more(DOOR))}${BELL ? this._check('mdi:bell-outline', 'Doorbell', chime && !gone(chime.state) ? `Rang ${rel(chime.state)}` : 'No rings', undefined, () => this._more(BELL)) : ''}</div>
         ${DOOR_CAM ? this._camTile(DOOR_CAM, 'Front door') : ''}`;
+    } else if (k === 'tv') {
+      // Home Assistant's own pop-up knows only the app, so a title read off the TV gets this one. It stays open (and says so) when playback ends.
+      const id = this._tvId, name = Object.values(ROOMS).flatMap((r) => r.media).find(([m]) => m === id)?.[1] || 'TV', tv = this._tvNow(id), f = this._st(id)?.attributes.supported_features || 0;
+      const vol = (f & 1024) ? [['mdi:volume-minus', 'volume_down', 'Volume down'], ['mdi:volume-plus', 'volume_up', 'Volume up']].map(([i, svc, l]) => `<button aria-label="${l} ${esc(name)}" ${this._a(() => this._call('media_player.' + svc, { entity_id: id }))}><ha-icon icon="${i}"></ha-icon></button>`) : ['', ''];
+      inner = `${this._head('mdi:television-play', name, x)}
+        <div class="tvs"><span class="tvs-art ${tv?.exact ? 'wide' : ''}">${tv?.pic ? `<img src="${esc(tv.pic)}" alt="" referrerpolicy="no-referrer">` : '<ha-icon icon="mdi:television-play"></ha-icon>'}</span>
+          <div class="tvs-txt"><div class="h2">${esc(tv?.title || this._tvApp(id) || 'Nothing playing')}</div>${tv?.sub ? `<div>${esc(tv.sub)}</div>` : ''}
+            ${tv?.title ? `<div class="muted small">${esc([tv.play ? 'Playing' : tv.paused ? 'Paused' : '', tv.at, this._tvApp(id)].filter(Boolean).join(' · '))}</div>` : ''}${tv?.pct != null ? `<span class="np-bar" aria-hidden="true"><i style="width:${tv.pct}%"></i></span>` : ''}
+            <div class="mini-btns tvs-ctl">${vol[0]}${this._transport(id, name)}${vol[1]}</div></div></div>
+        <div class="sh-foot"><span class="grow"></span><button class="chip" ${this._a(() => { this._closeSheet(); this._more(id); })}>More controls<ha-icon icon="mdi:chevron-right"></ha-icon></button></div>`;
     } else {
       inner = `${this._head('mdi:shield-home', 'Alarm', x)}${this._modeSeg()}
         <div class="sh-foot"><span class="grow"></span><button class="chip" ${this._a(() => { this._sheet = null; this._nav(link('security'), true); })}>Security<ha-icon icon="mdi:chevron-right"></ha-icon></button></div>`;
     }
-    return `<div class="sheet-bg" aria-hidden="true" ${this._a(() => this._closeSheet())}></div><section class="panel sheet" role="dialog" aria-modal="true" aria-label="${k === 'door' ? 'Front door' : 'Alarm'}">${inner}</section>`;
+    return `<div class="sheet-bg" aria-hidden="true" ${this._a(() => this._closeSheet())}></div><section class="panel sheet" role="dialog" aria-modal="true" aria-label="${k === 'door' ? 'Front door' : k === 'tv' ? 'Playing on the TV' : 'Alarm'}">${inner}</section>`;
   }
   // Rain in plain words from the hourly forecast: Google gives a chance, Met.no gives millimetres.
   _rain() {
@@ -2413,6 +2423,42 @@ input[type=range]{-webkit-appearance:none;appearance:none;cursor:pointer;height:
 .np-bar{display:block;width:100%;height:3px;margin-top:5px;border-radius:3px;background:var(--line);overflow:hidden}
 .np-bar i{display:block;height:100%;border-radius:inherit;background:var(--muted);transition:width .4s ease}
 @media (orientation:landscape) and (max-height:500px){.hh-np.hh-np .np-art.wide{width:78px}}
+/* TV sheet: cover over text; side by side on a phone in landscape */
+.tvs{display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center}
+.tvs-art{flex:none;width:170px;aspect-ratio:2/3;border-radius:var(--r2);overflow:hidden;display:grid;place-items:center;background:var(--panel3);color:var(--muted)}
+.tvs-art.wide{width:min(100%,360px);aspect-ratio:16/9}
+.tvs-art img{width:100%;height:100%;object-fit:cover;display:block}
+.tvs-txt{width:100%;min-width:0;display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
+.tvs-ctl{justify-content:center;gap:10px;margin-top:10px}
+.tvs-ctl button{width:44px;height:44px}
+.tvs-ctl ha-icon{--mdc-icon-size:20px}
+@media (orientation:landscape) and (max-height:500px){
+  .tvs{flex-direction:row;text-align:left}
+  .tvs-art{width:120px}
+  .tvs-art.wide{width:220px}
+  .tvs-txt{flex:1}
+  .tvs-ctl{justify-content:flex-start}
+  /* The playing tile makes the row taller than the greeting and names: centre them in it */
+  .hhero.has-np>.hh-l.hh-l{justify-content:center}
+}
+/* Playing tile covers: large enough to recognise before the pop-up opens */
+.hh-np.hh-np.hh-np .np-art{width:60px;height:60px;border-radius:12px}
+@container sf (min-width:1151px){.hh-np.hh-np.hh-np .np-art{width:72px;height:72px}}
+@media (orientation:landscape) and (max-height:500px){.hh-np.hh-np.hh-np .np-art{width:56px;height:56px}.hh-np.hh-np.hh-np .np-art.wide{width:100px}}
+/* Player buttons never squash into ovals; four of them fit the narrow landscape tile */
+.hh-np.hh-np .np-ctl button{flex:none}
+@media (orientation:landscape) and (max-height:500px){.hh-np.hh-np.hh-np .np-ctl{gap:5px}.hh-np.hh-np.hh-np .np-ctl button{width:32px!important;height:32px;padding:0}}
+/* Phone, portrait: cover on the left, title above the buttons on the right. The buttons lie over the foot of the text column, so the whole tile still opens the pop-up. */
+@media (orientation:portrait),(min-height:501px){@container sf (max-width:700px){
+  .hh-np.hh-np.hh-np{--art:94px;position:relative;display:block}
+  .hh-np.hh-np.hh-np:has(.np-art.wide){--art:clamp(94px,calc(100cqw - 204px),140px)}
+  .hh-np.hh-np .np-info{width:100%;align-items:flex-start;gap:12px}
+  .hh-np.hh-np.hh-np .np-art{width:var(--art);height:94px}
+  .hh-np.hh-np .np-txt{flex:1 1 0;align-self:center}
+  .hh-np.hh-np:has(.np-ctl) .np-txt{align-self:flex-start;padding-bottom:44px}
+  .hh-np.hh-np.hh-np .np-ctl{position:absolute;left:calc(var(--pad-in) + var(--art) + 12px);right:var(--pad-in);bottom:var(--pad-in);justify-content:center;gap:6px;pointer-events:none}
+  .hh-np.hh-np.hh-np .np-ctl button{pointer-events:auto;width:38px!important;height:38px;padding:0}
+}}
 
 @media (min-width:1151px){.hhero,.hhero.has-np,.hhero:not(.has-np){grid-template-columns:var(--hcols)}.hhero.one-sec>.hh-i:not(.tall){grid-row:1 / span 2}}
 @media (min-width:1151px){.rooms{grid-template-columns:repeat(var(--rn,4),minmax(0,1fr))}}

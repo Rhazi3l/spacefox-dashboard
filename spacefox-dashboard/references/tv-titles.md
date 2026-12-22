@@ -1,6 +1,6 @@
 # Titles, posters and progress for a TV (optional)
 
-By default the card only knows which app is open on an Android TV or Google TV box. With this setup the playing tile shows the title, episode or channel, artwork and how far in it is, for SmartTube and Nuvio. Tested on a Google TV Streamer. Other apps keep showing their name.
+By default the card only knows which app is open on an Android TV or Google TV box. With this setup the playing tile shows the title, episode or channel, artwork and how far in it is, for SmartTube and Nuvio. Tested on a Google TV Streamer. Other apps keep showing their name. Tapping the tile then opens a sheet with the large cover, the full title and the playback buttons; its More controls button opens Home Assistant's own pop-up, which only knows the app.
 
 Offer it only when the owner has such a box and uses one of these apps. It is more work than the rest of the dashboard, so never set it up unasked. Agree each of these first:
 
