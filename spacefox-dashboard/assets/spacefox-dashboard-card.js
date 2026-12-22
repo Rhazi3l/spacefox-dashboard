@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.5.3';
+const VERSION = '1.6.0';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -188,7 +188,30 @@ const THEME_KEY = 'spacefox_theme';
 let THEME = null, THEME_SYNCED = false, THEME_PICKED = false;
 const LIVE = new Set();
 // Android TV apps by package, for the playing tile: the streamer reports the open app, never a title. Launchers and the screensaver count as nothing on.
-const TVAPP = { 'com.nuvio.tv': 'Nuvio', 'org.smarttube.beta': 'YouTube', 'org.smarttube.stable': 'YouTube', 'com.google.android.youtube.tv': 'YouTube', 'com.netflix.ninja': 'Netflix', 'com.disney.disneyplus': 'Disney+', 'com.amazon.amazonvideo.livingroom': 'Prime Video', 'com.plexapp.android': 'Plex' };
+const TVAPP = { 'com.nuvio.tv': 'Nuvio', 'org.smarttube.beta': 'SmartTube', 'org.smarttube.stable': 'SmartTube', 'com.google.android.youtube.tv': 'YouTube', 'com.netflix.ninja': 'Netflix', 'com.disney.disneyplus': 'Disney+', 'com.amazon.amazonvideo.livingroom': 'Prime Video', 'com.plexapp.android': 'Plex' };
+// How far into a video. The TV reports the position, never the length; a usual length comes from the lookup below.
+const dur = (s) => (s < 3600 ? '' : `${Math.floor(s / 3600)} h `) + `${Math.floor(s % 3600 / 60)} min`;
+const into = (s, len, exact) => s === null ? '' : len ? `${s < 3600 && len < 3600 ? Math.floor(s / 60) : dur(s)} of ${exact ? '' : 'about '}${dur(len)}` : s < 60 ? 'Just started' : `${dur(s)} in`;
+// Poster and usual length for a Nuvio title, from Cinemeta (Nuvio's own default catalogue, no key). Exact name only, a film
+// also by year, so a wrong poster never shows. One lookup per title and device, kept 30 days; a miss is retried after a day.
+const ART = new Map(), CINEMETA = 'https://v3-cinemeta.strem.io';
+const artKey = (now) => `${now.title}|${now.year || ''}`;
+const loadArt = async (now, done) => {
+  const key = artKey(now), store = `sf-art:${key}`;
+  if (ART.has(key)) return;
+  ART.set(key, null);
+  try { const c = JSON.parse(localStorage.getItem(store) || 'null'); if (c && Date.now() - c.t < (c.pic ? 30 : 1) * 864e5) { ART.set(key, c); done(); return; } } catch { /* storage blocked or stale */ }
+  const get = async (u) => { const x = await fetch(CINEMETA + u, { signal: AbortSignal.timeout(15000), referrerPolicy: 'no-referrer' }); if (!x.ok) throw new Error(x.status); return x.json(); };
+  const plain = (x) => String(x || '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const type = now.ep ? 'series' : 'movie';
+  try {
+    const hit = ((await get(`/catalog/${type}/top/search=${encodeURIComponent(now.title)}.json`)).metas || []).find((m) => plain(m.name) === plain(now.title) && (now.ep || !now.year || String(m.releaseInfo || '').startsWith(now.year)));
+    const run = hit ? String((await get(`/meta/${type}/${hit.id}.json`)).meta?.runtime || '') : '', h = run.match(/(\d+)\s*h/), m = run.match(/(\d+)\s*m/);
+    const c = { t: Date.now(), pic: /^https:/.test(hit?.poster || '') ? hit.poster : '', len: ((h ? +h[1] * 60 : 0) + (m ? +m[1] : 0)) * 60 };
+    ART.set(key, c); try { localStorage.setItem(store, JSON.stringify(c)); } catch { /* storage blocked */ }
+    done();
+  } catch { setTimeout(() => ART.delete(key), 3e5); /* offline: try again in 5 min */ }
+};
 const TVHOME = /launcher|projengmenu|dreamx/;
 const TRANSPORT = [['mdi:skip-previous', 'media_previous_track', 'Previous', 16], ['', 'media_play_pause', '', 16385], ['mdi:skip-next', 'media_next_track', 'Next', 32]]; // icon, service, label, feature bits it needs
 // Rooms with several sensors of one kind get a virtual entity (sf.<area>_temp ...): _st combines its members (mean, highest
@@ -713,9 +736,23 @@ class SpacefoxDashboardCard extends HTMLElement {
     return room.length > 1 && (!tv.length || tv.some((x) => x.state === 'playing' || this._tvApp(x.entity_id) || TVHOME.test(x.attributes.app_id || '')));
   }
   _tvApp(id) { const s = this._st(id); return s && !gone(s.state) && s.state !== 'off' ? TVAPP[s.attributes.app_id] || '' : ''; }
+  // Title and play state read off the streamer over ADB (sensor.<tv>_playing, optional, see references/tv-titles.md). Null when there is
+  // no such sensor or it speaks for another app. Its text is "title, subtitle, null": Nuvio's subtitle starts S1:E1, YouTube's is "channel • views • date".
+  _tvNow(id) {
+    const s = this._st(id.replace(/^media_player\.(.+?)(_remote)?$/, 'sensor.$1_playing')), app = this._st(id)?.attributes.app_id;
+    if (!s || gone(s.state) || !app || s.attributes.app_id !== app) return null;
+    const d = (s.attributes.description || '').replace(/(, null)+$/, ''), m = d.match(/^(.*?), (S\d+:?\s?E\d+.*)$/) || d.match(/^(.*), ([^,•]*) •.*$/) || (app === 'com.nuvio.tv' && d.match(/^(.+), (\d{4})$/)) || null;
+    const now = { play: ['playing', 'buffering'].includes(s.state), paused: s.state === 'paused', title: m ? m[1] : d === 'null' ? '' : d, sub: m ? m[2] : '' }, pos = num(s.attributes.position);
+    now.ep = /^S\d+:?\s?E\d+/.test(now.sub); now.year = /^\d{4}$/.test(now.sub) ? now.sub : '';
+    if (app === 'com.nuvio.tv' && now.title && (now.play || now.paused)) { loadArt(now, () => this._render()); Object.assign(now, { pic: ART.get(artKey(now))?.pic, len: ART.get(artKey(now))?.len }); }
+    else if (s.attributes.length) Object.assign(now, { pic: s.attributes.pic, len: s.attributes.length, exact: true }); // SmartTube: looked up by Home Assistant (scripts/youtube_art.py)
+    if (!now.len || pos === null || pos > now.len * 1.1) now.len = 0; // an extra-long episode: no bar rather than a wrong one
+    return { ...now, at: into(pos, now.len, now.exact), pct: now.len ? Math.min(100, Math.round(pos / now.len * 100)) : null };
+  }
   // An open app counts as on while the room's soundbar hears the TV (it goes quiet 10 min after a pause); without one, while it is open.
   _tvOn(id) {
     if (!this._tvApp(id)) return false;
+    const now = this._tvNow(id); if (now) return now.play;
     const bar = (Object.values(ROOMS).find((r) => r.media.some(([x]) => x === id))?.media || []).map(([x]) => this._st(x)).filter((x) => x?.attributes.source_list?.includes('TV'));
     return !bar.length || bar.some((x) => x.state === 'playing');
   }
@@ -726,10 +763,10 @@ class SpacefoxDashboardCard extends HTMLElement {
   }
   _npTile(media) {
     if (!media.length) return '';
-    const i = (this._npi || 0) % media.length, [n, id] = media[i], s = this._st(id), a = s.attributes, playing = s.state === 'playing', pic = a.entity_picture_local || a.entity_picture;
+    const i = (this._npi || 0) % media.length, [n, id] = media[i], s = this._st(id), a = s.attributes, playing = s.state === 'playing', tv = this._tvNow(id), pic = a.entity_picture_local || a.entity_picture || tv?.pic;
     const ctl = this._transport(id, n) + (media.length > 1 ? `<button class="np-more" aria-label="Show the next player" ${this._a(() => { this._npi = i + 1; this._render(); })}>${i + 1}/${media.length}</button>` : '');
-    return `<div class="hh-np"><button class="np-info" aria-label="${esc(n)} details" ${this._a(() => this._more(id))}><span class="np-art">${pic ? `<img src="${esc(pic)}" alt="">` : `<ha-icon icon="${this._tvApp(id) ? 'mdi:television-play' : 'mdi:music'}"></ha-icon>`}</span>
-      <span class="np-txt"><b class="np-t ellip mq"><span>${esc(a.media_title || this._tvApp(id) || this._fmt(s))}</span></b><span class="muted small ellip mq"><span>${esc([a.media_artist, n].filter(Boolean).join(' · '))}</span></span></span></button>
+    return `<div class="hh-np"><button class="np-info" aria-label="${esc(n)} details" ${this._a(() => this._more(id))}><span class="np-art ${tv?.exact ? 'wide' : ''}">${pic ? `<img src="${esc(pic)}" alt="" referrerpolicy="no-referrer">` : `<ha-icon icon="${this._tvApp(id) ? 'mdi:television-play' : 'mdi:music'}"></ha-icon>`}</span>
+      <span class="np-txt"><b class="np-t ellip mq"><span>${esc(a.media_title || tv?.title || this._tvApp(id) || this._fmt(s))}</span></b><span class="muted small ellip mq"><span>${esc((tv?.title ? [tv.at, tv.sub, this._tvApp(id), media.length > 1 && n] : [a.media_artist, n]).filter(Boolean).join(' · '))}</span></span>${tv?.pct != null ? `<span class="np-bar" aria-hidden="true"><i style="width:${tv.pct}%"></i></span>` : ''}</span></button>
       ${ctl ? `<div class="np-ctl mini-btns">${ctl}</div>` : ''}</div>`;
   }
   _mediaRow(id, name, ctl) {
@@ -737,7 +774,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const a = s.attributes, playing = s.state === 'playing', active = playing || ['paused', 'buffering'].includes(s.state);
     // Volume bar on every player that can set volume (feature bit 4); greyed out while it is off.
     const canVol = (a.supported_features & 4) && s.state !== 'unavailable', vol = Math.round((a.volume_level ?? 0) * 100), idle = a.volume_level === undefined;
-    const sub = [this._fmt(s), this._tvApp(id), a.media_title, a.media_artist].filter(Boolean).join(' · ');
+    const tv = this._tvNow(id), sub = [tv?.play ? 'Playing' : tv?.paused ? 'Paused' : this._fmt(s), this._tvApp(id), a.media_title || tv?.title, a.media_artist || tv?.sub, tv?.at].filter(Boolean).join(' · ');
     const power = !(a.supported_features & 4) && (a.supported_features & 384) === 384 && s.state !== 'unavailable', isOn = !['off', 'standby', 'unavailable'].includes(s.state);
     return `<div class="media ${playing ? 'on' : ''}">
       <div class="row-top"><button class="grow min0 who" ${this._a(() => this._more(id))}><span class="ico round"><ha-icon icon="${playing ? 'mdi:music' : power ? 'mdi:television' : 'mdi:speaker'}"></ha-icon></span><span class="min0"><div class="h3 ellip mq"><span>${esc(name)}</span></div><div class="muted tiny ellip mq"><span>${esc(sub)}</span></div></span></button>
@@ -2372,6 +2409,10 @@ input[type=range]{-webkit-appearance:none;appearance:none;cursor:pointer;height:
 /* Selected menu-bar label, dark: a stronger text mix so every room colour reaches 4.5:1 (32% gave 4.14 to 4.37) */
 .nav>button.active,.nav-rooms>button.active,.nav button.active:hover{color:color-mix(in oklab,var(--rc),var(--text) 50%)}
 @container sf (max-width:700px){.dwdue .dws{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 8px}.dwdue .dws ha-icon{grid-row:span 2}.due{text-align:left}}
+.np-txt:has(.np-bar){flex:1 1 auto;width:100%}
+.np-bar{display:block;width:100%;height:3px;margin-top:5px;border-radius:3px;background:var(--line);overflow:hidden}
+.np-bar i{display:block;height:100%;border-radius:inherit;background:var(--muted);transition:width .4s ease}
+@media (orientation:landscape) and (max-height:500px){.hh-np.hh-np .np-art.wide{width:78px}}
 
 @media (min-width:1151px){.hhero,.hhero.has-np,.hhero:not(.has-np){grid-template-columns:var(--hcols)}.hhero.one-sec>.hh-i:not(.tall){grid-row:1 / span 2}}
 @media (min-width:1151px){.rooms{grid-template-columns:repeat(var(--rn,4),minmax(0,1fr))}}

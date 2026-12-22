@@ -128,5 +128,6 @@ Read `references/design-rules.md` before changing the card's look. Read `referen
 
 - **CSS:** add rules inside the `const CSS` template. The `<style>` fallback only runs where constructable stylesheets are missing.
 - **Colour:** use tokens only, defined for both themes. A hard-coded colour won't follow light mode.
+- **Titles from a TV:** video titles, artwork and progress for SmartTube and Nuvio on an Android TV need extra setup in Home Assistant. Read `references/tv-titles.md`, and set it up only when the owner asks.
 - **New entities:** a new kind of thing to show (a robot vacuum, say) gets discovery in `configure()` and an override option in `references/config.md`. Never hard-code an entity ID in page code.
 - **Testing:** `node --check` the file, reinstall it, and look at desktop, phone and light mode before calling it done.
