@@ -6,7 +6,7 @@ Read this before moving anything between pages. Each page answers one question. 
 
 The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System. It floats at the bottom and is visible on every page and every screen size. Rooms swaps the bar in place to the rooms plus a Menu button; there is no pop-up. Phones in portrait show short room names, landscape shows full names; the main bar in landscape is icons plus the active label.
 - Energy hides when no energy source is set up.
-- Security hides when there is no alarm, door or camera.
+- Security hides when there is no alarm or door.
 
 ## Home: "Is everything all right, and what's on?"
 
@@ -18,12 +18,13 @@ The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System
      - issues: rooms too hot, cold, humid or stuffy; low batteries; offline devices
    - **Right side (desktop):** Now playing (only while something plays; players with a real title and named TV apps first; a paused player leaves at once; cover beside the title, with a progress bar where the length is known ([tv-titles.md](tv-titles.md)), and under it only the buttons that player supports; tapping it opens Home Assistant's pop-up, or, for a TV title, the card's own sheet with the large cover, title, progress, volume steps and playback buttons), then alarm, door and weather as three equal centred tiles: icon on top, one bold line ("Alarm off", "6° Cloudy"), one muted line ("Since 07:28", the high and low). The rain line appears only when rain is coming.
    - **Phone:** two columns. Alarm and door on the left, weather on the right. The playing tile spans both: a 94 px cover on the left (video thumbnails wider), title above the buttons on the right, buttons centred under the progress bar. **Phone landscape:** one row (people, playing, alarm and door stacked, weather) and four room cards across; people tiles get smaller so both fit side by side.
-2. **Room cards.** Equal cards, one row of up to four on desktop and two per row on phones. Each shows:
+2. **Cameras.** One slim row of buttons, icon and name (icon over name on a phone), up to four across. One tap opens that camera large and playing in a sheet; closing the sheet stops it. Cameras are on Home and not on Security because seeing them is what many people open the app for, and Home is the fewest taps. With local cameras that give still images and have no stream limit, the buttons could become live tiles. Hidden without cameras.
+3. **Room cards.** Equal cards, one row of up to four on desktop and two per row on phones. Each shows:
    - room name and icon in the room colour
    - one line of readings: temperature, humidity, CO₂ only when it's off, curtains as Open, Closed or their position in %
    - the Lights switch
    - The whole card opens the room page.
-3. **Day arc.** The sun's path over a rolling 24 hours with now in the middle: day fill in the accent colour, night fill in moon blue. Pins mark the last 12 hours and the next 12 (6 and 6 on a phone in portrait). Pins closer than 34 px on screen merge into one, showing the most urgent icon; hovering or focusing it lists every event in a tooltip that shows and hides at once. Beside the arc (or below it on a phone) are Earlier and Coming up lists of time, icon and label: 5 and 4 rows, 3 and 3 on a phone, and beside the list the arc grows to its height. Anything past, pin or row, opens the logbook at that time; anything coming up opens where it can be dealt with.
+4. **Day arc.** The sun's path over a rolling 24 hours with now in the middle: day fill in the accent colour, night fill in moon blue. Pins mark the last 12 hours and the next 12 (6 and 6 on a phone in portrait). Pins closer than 34 px on screen merge into one, showing the most urgent icon; hovering or focusing it lists every event in a tooltip that shows and hides at once. Beside the arc (or below it on a phone) are Earlier and Coming up lists of time, icon and label: 5 and 4 rows, 3 and 3 on a phone, and beside the list the arc grows to its height. Anything past, pin or row, opens the logbook at that time; anything coming up opens where it can be dealt with.
 
 ## Room page: "What's happening in this room?"
 
@@ -63,9 +64,12 @@ The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System
 
 ## Security: "Is the house secure?"
 
+Alarm and activity sit side by side on desktop, at one height, and stack on a phone.
+
 - **Alarm card:** the mode selector (only supported modes; arming Away while someone is home takes a second tap) and the sensor checks.
-- **Activity, last 48 h:** alarm, door, doorbell and people, grouped by day, with counts below.
-- **Cameras.**
+- **Activity, last 48 h:** alarm, door, doorbell and people, grouped by day, scrolling inside the card, with counts below. A doorbell row, and the Doorbell check, open the front door sheet with its camera playing.
+
+Cameras are on Home. Do not repeat them here.
 
 ## System: "Does anything need fixing?"
 

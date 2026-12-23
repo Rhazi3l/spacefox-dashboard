@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.6.2';
+const VERSION = '1.7.0';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -275,7 +275,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     this._away = (e) => { if (this._roomsOpen && !e.composedPath().some((n) => n.classList?.contains('nav'))) { this._roomsOpen = false; this._swallow = e.composedPath().includes(this.shadowRoot) ? Date.now() : 0; this._render(); } };
     this._esc = (e) => { if (e.key !== 'Escape') return; if (this._roomsOpen) { this._roomsOpen = false; this._render(); } else if (this._sheet) this._closeSheet(); };
     this._up = () => { if (this._busy) { this._busy = false; setTimeout(() => this._render(), 400); } };
-    this._loc = () => { if (this._hass && this.isConnected && this._pageKey() !== this._page) this._render(); };
+    this._loc = () => { if (this._hass && this.isConnected && this._pageKey() !== this._page) this._render(); this._camLink(); };
   }
   connectedCallback() {
     // Every visit plays the entrance: cards rise in, charts draw, gauges sweep, numbers count up.
@@ -287,7 +287,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     this._ro.observe(this);
     this._timer = setInterval(() => this._render(), 60000);
     this._loadTimer = setInterval(() => this._maybeLoad(this._page === 'energy' ? 36e5 : 0), 600000);
-    if (this._hass) { this._render(); this._maybeLoad(6e4); }
+    if (this._hass) { this._render(); this._maybeLoad(6e4); this._camLink(); }
   }
   disconnectedCallback() {
     LIVE.delete(this); this._ro?.disconnect(); if (this._locked) { this._locked = false; document.documentElement.style.removeProperty('overflow'); }
@@ -301,7 +301,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     this._hass = hass;
     for (const c of this._cards.values()) if (c) c.hass = hass;
     if (first) { this._initTheme(hass); configure(hass, this._config || {}); loadEnergy(hass, this._config || {}); }
-    if (first) { this._render(); this._maybeLoad(6e4); return; }
+    if (first) { this._render(); this._maybeLoad(6e4); if (this.isConnected) this._camLink(); return; }
     let changed = false;
     // Home arc and Security activity pick up a door, doorbell, alarm (or feeder) change a few seconds later.
     const live = this._loadedAt && ({ home: [[DOOR, BELL, ALARM, ...EVENTS.map((x) => x.entity)].filter(Boolean), () => this._loadPast()], security: [[ALARM, DOOR, BELL, ...PEOPLE.map((p) => p[2])].filter(Boolean), () => this._load()] })[this._page];
@@ -432,7 +432,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     return `<div class="seg big">${ALARM_MODES.map(([k, l]) => `<button class="${k === alarm ? 'sel' : ''} ${k === 'armed_away' && c ? 'arm' : ''}" aria-pressed="${k === alarm}" ${this._a(() => this._pickMode(k))}>${k === 'armed_away' && c ? 'Tap again' : esc(l)}</button>`).join('')}</div>
       ${c ? '<div class="muted small">Someone is home. Tap Away again to arm it anyway.</div>' : ''}`;
   }
-  // Home sheets: 'door' (status and the door camera, which starts only on a tap unless the doorbell headline opened it) and 'alarm'.
+  // Sheets (Home and Security): 'door' (status and the door camera), 'cam' (any other camera, this._camId), 'alarm' and 'tv'. A camera plays from the tap that opened its sheet and stops when it closes.
   // Cards rise in page order, top to bottom then left to right, whichever group they sit in: 60 ms apart, at most 480 ms.
   // Set once per animation through its timing, so a render during the entrance cannot restart or reshuffle it.
   _order() {
@@ -440,11 +440,18 @@ class SpacefoxDashboardCard extends HTMLElement {
     rise.sort(([a], [b]) => (Math.abs(a.top - b.top) > 8 ? a.top - b.top : a.left - b.left))
       .forEach(([, a], i) => { if (!this._rose?.has(a)) { this._rose?.add(a); a.effect.updateTiming({ delay: Math.min(i, 8) * 60 }); } });
   }
-  _openSheet(k, play) {
-    this._opener = this.shadowRoot.activeElement; this._sheet = k; this._arm = null; if (play && DOOR_CAM) (this._play || (this._play = new Set())).add(DOOR_CAM); this._render();
+  _openCam(id) { this._camId = id; this._openSheet(id === DOOR_CAM ? 'door' : 'cam', id); }
+  // Link target of the doorbell notification: ?camera=door opens that camera once; the parameter then leaves the URL so a refresh does not start it again.
+  _camLink() {
+    const q = new URLSearchParams(location.search), c = q.get('camera'); if (!c || this._page !== 'home' || location.pathname.split('/').pop() !== 'home') return;
+    q.delete('camera'); const rest = q.toString().replace(/=(?=&|$)/g, ''); history.replaceState(history.state, '', location.pathname + (rest ? `?${rest}` : ''));
+    const id = `camera.${c}`; if (CAMERAS.some(([x]) => x === id)) this._openCam(id);
+  }
+  _openSheet(k, cam) {
+    this._opener = this.shadowRoot.activeElement; this._sheet = k; this._arm = null; if (cam) (this._play || (this._play = new Set())).add(cam); this._render();
     requestAnimationFrame(() => this.shadowRoot.querySelector('.sheet .ibtn')?.focus());
   }
-  _closeSheet() { if (this._sheet === 'door' && DOOR_CAM) this._play?.delete(DOOR_CAM); this._sheet = null; this._arm = null; this._render(); if (this._opener?.isConnected) this._opener.focus({ preventScroll: true }); this._opener = null; }
+  _closeSheet() { if (this._sheet === 'door' && DOOR_CAM) this._play?.delete(DOOR_CAM); else if (this._sheet === 'cam') this._play?.delete(this._camId); this._sheet = null; this._arm = null; this._render(); if (this._opener?.isConnected) this._opener.focus({ preventScroll: true }); this._opener = null; }
   // Long-press target: a path, or entity ids opened together in the History panel.
   _seenHint() { try { localStorage.setItem('sf-hold-hint', '1'); } catch { /* ignore */ } this._render(); }
   _hist(h) { try { localStorage.setItem('sf-hold-hint', '1'); } catch { /* ignore */ } this._nav(typeof h === 'string' ? h : `/history?entity_id=${this._ids(h).join(',')}`); }
@@ -711,7 +718,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     if (this._roomsOpen) return `<nav class="nav rooms-on ${AREAS.length > 5 ? 'many' : ''}" aria-label="Rooms"><button class="nav-x" aria-label="Back to the menu" ${this._a(() => { this._roomsOpen = false; this._render(); })}><ha-icon icon="mdi:chevron-left"></ha-icon><span>Menu</span></button>${AREAS.map((a, k) => `<button class="${a.view === this._page ? 'active' : ''}" style="--i:${k}" ${a.view === this._page ? 'aria-current="page"' : ''} ${this._a(() => { this._roomsOpen = false; this._room(a.view); })}><ha-icon icon="${a.icon}" style="color:${a.color}"></ha-icon><span class="nr-full">${esc(a.name)}</span><span class="nr-short">${esc(a.name.split(' ')[0])}</span></button>`).join('')}</nav>`;
     const rooms = `<div class="nav-rooms"><button class="${inRoom ? 'active' : ''}" aria-expanded="false" ${this._a(() => { this._roomsOpen = true; this._render(); requestAnimationFrame(() => this.shadowRoot.querySelector('.nav.rooms-on button.active, .nav.rooms-on button:nth-child(2)')?.focus({ preventScroll: true })); })}><ha-icon icon="mdi:floor-plan"></ha-icon><span class="nr-full">${inRoom ? esc(AREAS.find((a) => a.view === this._page)?.name || 'Rooms') : 'Rooms'}</span><span class="nr-short">Rooms</span></button></div>`;
     const NAV = [['Home', 'mdi:home-outline', 'home'], ['Climate', 'mdi:thermometer', 'climate'], EN !== false && ['Energy', 'mdi:lightning-bolt-outline', 'energy'],
-      (ALARM || DOOR || CAMERAS.length) && ['Security', 'mdi:shield-outline', 'security'], ['System', 'mdi:cog-outline', 'system']].filter(Boolean);
+      (ALARM || DOOR) && ['Security', 'mdi:shield-outline', 'security'], ['System', 'mdi:cog-outline', 'system']].filter(Boolean);
     return `<nav class="nav">${btn(NAV[0])}${AREAS.length ? rooms : ''}${NAV.slice(1).map(btn).join('')}</nav>`;
   }
 
@@ -844,7 +851,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const alarmIssue = !ALARM ? '' : alarm === 'triggered' ? 'Alarm triggered' : alarm === 'pending' ? 'Alarm about to sound' : PEOPLE.length && !home.length && alarm === 'disarmed' ? 'Nobody home, alarm off' : gone(alarm) ? 'Alarm offline' : '';
     const issue = alarmHot ? [alarmIssue, 'alarm'] : doorIssue ? [doorIssue, 'door'] : alarmIssue ? [alarmIssue, 'alarm'] : null;
     // Headline: safety and live events only (alarm, door, doorbell). Chores and readings stay chips, so the title never cries wolf.
-    const head = issue ? { t: issue[0], tone: 'bad', act: () => this._openSheet(issue[1]) } : rang ? { t: `Doorbell rang ${rel(chime.state)}`, tone: 'mid', act: () => this._openSheet('door', true) }
+    const head = issue ? { t: issue[0], tone: 'bad', act: () => this._openSheet(issue[1]) } : rang ? { t: `Doorbell rang ${rel(chime.state)}`, tone: 'mid', act: () => (DOOR_CAM ? this._openCam(DOOR_CAM) : this._openSheet('door')) }
       : null;
     const r0 = (v) => (v === undefined || v === null ? '–' : Math.round(v)), day = this._data.daily?.[0];
     const mode = MODE_WORD[alarm] || (armed ? `Armed ${alarm.replace('armed_', '')}` : 'Alarm offline');
@@ -867,6 +874,8 @@ class SpacefoxDashboardCard extends HTMLElement {
         ${WEATHER ? `<button class="hh-i wx tall" ${this._a(() => this._more(this._wxId()))} aria-label="Weather details">${this._wx(w?.state, 60)}<div><span class="wx-l"><b class="wx-t">${r0(cur)}°</b><b>${w ? esc(this._fmt(w)) : ''}</b></span>${day ? `${this._rain() ? `<span class="muted small">${esc(this._rain())}</span>` : ''}<span class="muted small">High ${r0(day.temperature)}° · low ${r0(day.templow)}°</span>` : `<span class="muted small">Wind ${r0(w?.attributes.wind_speed)} ${esc(w?.attributes.wind_speed_unit || '')}</span>`}</div></button>` : ''}
       </section>
       ${this._lightSheet(byArea, onIds)}
+      ${CAMERAS.length ? `<section class="panel cams" aria-label="Cameras" style="--cn:${CAMERAS.length === 5 || CAMERAS.length === 6 ? 3 : Math.min(4, CAMERAS.length)}">${CAMERAS.map(([id, n]) => { const off = gone(st(id)?.state);
+        return `<button class="cbtn ${off ? 'off' : ''}" aria-haspopup="dialog" aria-label="Watch the ${esc(n.toLowerCase())} camera${off ? ' (offline)' : ''}" ${this._a(() => this._openCam(id))}><ha-icon icon="${id === DOOR_CAM ? 'mdi:doorbell-video' : off ? 'mdi:cctv-off' : 'mdi:cctv'}"></ha-icon><span>${esc(n)}</span></button>`; }).join('')}</section>` : ''}
       <div class="rooms home" style="--rn:${rn(AREAS.length)}">${AREAS.map((a) => {
         const al = byArea[a.id], on = al.filter((id) => st(id).state === 'on'), lit = on.length > 0, pend = al.some((id) => st(id).pending);
         const tv = num(st(a.temp)?.state), hu = num(st(a.hum)?.state), chipsR = this._roomActive(a);
@@ -881,7 +890,7 @@ class SpacefoxDashboardCard extends HTMLElement {
   }
   // Home sheets: the front door, the alarm and what the TV plays. Drawn last in the page so opening one never shifts the cards under it.
   _sheetHtml() {
-    const k = this._sheet; if (!k || this._page !== 'home') return '';
+    const k = this._sheet; if (!k || !['home', 'security'].includes(this._page)) return '';
     const x = `<button class="chip ibtn" aria-label="Close" ${this._a(() => this._closeSheet())}><ha-icon icon="mdi:close"></ha-icon></button>`;
     let inner;
     if (k === 'door') {
@@ -889,6 +898,9 @@ class SpacefoxDashboardCard extends HTMLElement {
       inner = `${this._head('mdi:doorbell-video', 'Front door', x)}
         <div class="grid-checks two">${this._check(v === 'on' ? 'mdi:door-open' : 'mdi:door-closed', 'Door', gone(v) ? 'Offline' : `${v === 'on' ? 'Open' : 'Closed'} ${rel(ds.last_changed)}`, undefined, () => this._more(DOOR))}${BELL ? this._check('mdi:bell-outline', 'Doorbell', chime && !gone(chime.state) ? `Rang ${rel(chime.state)}` : 'No rings', undefined, () => this._more(BELL)) : ''}</div>
         ${DOOR_CAM ? this._camTile(DOOR_CAM, 'Front door') : ''}`;
+    } else if (k === 'cam') {
+      const n = CAMERAS.find(([id]) => id === this._camId)?.[1] || 'Camera';
+      inner = `${this._head('mdi:cctv', n, x)}${this._camTile(this._camId, n)}`;
     } else if (k === 'tv') {
       // Home Assistant's own pop-up knows only the app, so a title read off the TV gets this one. It stays open (and says so) when playback ends.
       const id = this._tvId, name = Object.values(ROOMS).flatMap((r) => r.media).find(([m]) => m === id)?.[1] || 'TV', tv = this._tvNow(id), f = this._st(id)?.attributes.supported_features || 0;
@@ -903,7 +915,7 @@ class SpacefoxDashboardCard extends HTMLElement {
       inner = `${this._head('mdi:shield-home', 'Alarm', x)}${this._modeSeg()}
         <div class="sh-foot"><span class="grow"></span><button class="chip" ${this._a(() => { this._sheet = null; this._nav(link('security'), true); })}>Security<ha-icon icon="mdi:chevron-right"></ha-icon></button></div>`;
     }
-    return `<div class="sheet-bg" aria-hidden="true" ${this._a(() => this._closeSheet())}></div><section class="panel sheet" role="dialog" aria-modal="true" aria-label="${k === 'door' ? 'Front door' : k === 'tv' ? 'Playing on the TV' : 'Alarm'}">${inner}</section>`;
+    return `<div class="sheet-bg" aria-hidden="true" ${this._a(() => this._closeSheet())}></div><section class="panel sheet ${k === 'door' || k === 'cam' ? 'camsheet' : ''}" role="dialog" aria-modal="true" aria-label="${k === 'door' ? 'Front door' : k === 'cam' ? 'Camera' : k === 'tv' ? 'Playing on the TV' : 'Alarm'}">${inner}</section>`;
   }
   // Rain in plain words from the hourly forecast: Google gives a chance, Met.no gives millimetres.
   _rain() {
@@ -1192,7 +1204,7 @@ class SpacefoxDashboardCard extends HTMLElement {
   _pageSecurity() {
     const s = ALARM ? this._st(ALARM) : null, alarm = s?.state || 'unknown', armed = alarm.startsWith('armed');
     const home = PEOPLE.filter((p) => this._isHome(p)).map(([n]) => n);
-    const chime = BELL ? this._st(BELL) : null, watch = () => { if (DOOR_CAM) { (this._play || (this._play = new Set())).add(DOOR_CAM); this._render(); } };
+    const chime = BELL ? this._st(BELL) : null, watch = () => { if (DOOR_CAM) this._openCam(DOOR_CAM); };
     const dayOf = (t) => { const d0 = new Date().setHours(0, 0, 0, 0); return t >= d0 ? 'Today' : t >= d0 - 864e5 ? 'Yesterday' : new Date(t).toLocaleDateString(LOCALE, { weekday: 'long' }); };
     const nm = (id) => this._hass.states[id]?.attributes.friendly_name || id;
     const sensors = [...new Set([DOOR, ...SEC_SENSORS].filter(Boolean))].map((id) => { const w = SEC_WORD[this._hass.states[id]?.attributes.device_class] || ['mdi:eye-outline', 'On', 'Off'];
@@ -1205,18 +1217,17 @@ class SpacefoxDashboardCard extends HTMLElement {
       + (BELL ? this._check('mdi:bell-outline', 'Doorbell', chime && !gone(chime.state) ? `Rang ${rel(chime.state)}` : 'No rings', undefined, watch) : '');
     const logIds = [ALARM, DOOR, BELL, ...PEOPLE.map((p) => p[2])].filter(Boolean);
     return `
+    <div class="cols sec">
     <section class="panel salarm">${this._head(ALARM ? 'mdi:shield-home' : 'mdi:shield-outline', ALARM ? 'Alarm' : 'Sensors')}
         ${ALARM ? this._modeSeg() : ''}
         ${s?.attributes.code_format ? '<div class="muted tiny pad">Choosing a mode opens the keypad</div>' : ''}
         <div class="grid-checks">${sens}</div></section>
-    <div class="cols sec">
       <section class="panel">${this._head('mdi:history', 'Activity, last 48 h', '', { count: this._data.log ? this._data.log.length : null, all: ['log', () => this._logbook(logIds, 48), 'Activity log'] })}
         <div class="timeline scroll fill">${(this._data.log || []).slice(0, 200).map((e, k, all) => { const t = ms(e.when), dh = !k || dayOf(t) !== dayOf(ms(all[k - 1].when));
           return `${dh ? `<div class="eyebrow tday">${dayOf(t)}</div>` : ''}<button class="ev" ${this._a(e.entity_id === BELL && DOOR_CAM ? watch : () => this._more(e.entity_id))}><span class="t mono">${hhmm(t)}</span><span class="dot ${e.entity_id === ALARM ? 'accent' : ''}"></span>
           <div class="grow min0"><div class="h3">${esc(when(e))}</div><div class="muted tiny">${esc(label[e.entity_id] || e.name || '')}</div></div></button>`; }).join('') || `<div class="muted small">${this._data.log ? 'No activity in the last 48 hours' : 'Loading…'}</div>`}</div>
         ${this._data.log ? `<div class="afoot">${[[DOOR, 'mdi:door-open', 'Door opens', (e) => e.state === 'on'], [BELL, 'mdi:bell-outline', 'Doorbell rings', () => true], [ALARM, 'mdi:shield-outline', 'Alarm changes', () => true]].filter(([id]) => id).map(([id, ic, l, ok]) => {
-          const n = this._data.log.filter((e) => e.entity_id === id && ok(e)).length; return `<button class="atile" ${this._a(() => this._logbook([id], 48))}><ha-icon icon="${ic}"></ha-icon><b class="mono">${n}</b><span class="muted small">${l}</span></button>`; }).join('')}</div>` : ''}</section>
-      ${CAMERAS.length ? `<section class="panel">${this._head('mdi:cctv', 'Cameras')}<div class="cam4">${CAMERAS.map(([id, n]) => this._camTile(id, n)).join('')}</div></section>` : ''}</div>`;
+          const n = this._data.log.filter((e) => e.entity_id === id && ok(e)).length; return `<button class="atile" ${this._a(() => this._logbook([id], 48))}><ha-icon icon="${ic}"></ha-icon><b class="mono">${n}</b><span class="muted small">${l}</span></button>`; }).join('')}</div>` : ''}</section></div>`;
   }
 
   _pageRoom(key) {
@@ -1345,7 +1356,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     // A song title too long for its pill scrolls to its end and back; the distance is re-measured each render.
     this._dlFit();
     for (const m of this.shadowRoot.querySelectorAll('.mq')) { const d = m.firstElementChild.scrollWidth - m.clientWidth; const on = d > 4; m.classList.toggle('run', on); if (on) { m.style.setProperty('--mq', `-${d}px`); m.style.setProperty('--mqt', `${Math.max(6, d / 25 + 4)}s`); } }
-    const modal = !!this._sheet && p === 'home';
+    const modal = !!this._sheet && ['home', 'security'].includes(p);
     if (modal) for (const el of this._wrap.children) if (!el.querySelector('.sheet')) el.inert = true;
     if (modal !== !!this._locked) { this._locked = modal; if (modal) document.documentElement.style.overflow = 'hidden'; else document.documentElement.style.removeProperty('overflow'); }
     this.shadowRoot.querySelectorAll('[data-k]').forEach((ph) => { const el = this._cards.get(ph.dataset.k); if (el && el.parentNode !== ph) ph.replaceChildren(el); });
@@ -1388,8 +1399,6 @@ button,[role=button]{transition:transform .15s,background .2s,color .2s,filter .
 .vstack>.panel:last-child:not(.cam-last)>:last-child{margin-bottom:auto}
 .vstack>.cam-last:last-child>.camoff{flex:1 1 auto;aspect-ratio:auto;min-height:180px}
 .vstack{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
-.cam4{display:grid;gap:var(--gap)}
-.cam4 .camslot{max-height:36vh;overflow:hidden}
 /* Type */
 h1{font-weight:600;font-size:var(--fs-t);line-height:1.3;margin:0 0 16px}
 .h1{font-size:var(--fs-t);font-weight:600}
@@ -1731,7 +1740,6 @@ button,[data-a],input{touch-action:manipulation}
   .cam-last{order:99}
   .glance:has(>.gx:nth-child(3):last-child){grid-template-columns:repeat(3,minmax(0,1fr))}
   .glance:has(>.gx:nth-child(3):last-child)>.gx:last-child{grid-column:auto}
-  .cam4 .camslot{max-height:none}
   .chart.lines svg{height:160px}
   .yrow{grid-template-columns:1fr 1fr 1fr 60px}
   .split{grid-template-columns:1fr;justify-items:center}
@@ -2012,10 +2020,6 @@ h1,.sr-mid{font-size:var(--fs-b)}
 @container sf (max-width:1150px){
   .salarm .grid-checks{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-.cam4{grid-template-columns:repeat(2,minmax(0,1fr))}
-.cam4>*{min-width:0;aspect-ratio:16/9;overflow:hidden;border-radius:16px}
-.cam4 .camslot,.cam4 .camwrap{height:100%;max-height:none;min-height:0}
-.cam4 .camoff{width:100%}
 /* Gauges, donut, joined timeline, rain ticks */
 .gauge{position:relative;flex:none}
 .gauge svg{width:100%;display:block;overflow:visible}
@@ -2461,6 +2465,24 @@ input[type=range]{-webkit-appearance:none;appearance:none;cursor:pointer;height:
   .hh-np.hh-np.hh-np .np-ctl{position:absolute;left:calc(var(--pad-in) + var(--art) + 12px);right:var(--pad-in);bottom:var(--pad-in);justify-content:center;gap:6px;pointer-events:none}
   .hh-np.hh-np.hh-np .np-ctl button{pointer-events:auto;width:38px!important;height:38px;padding:0}
 }}
+/* Cameras on Home: one tap opens a camera large and playing. Nothing streams on the page itself. */
+.cams{display:grid;grid-template-columns:repeat(var(--cn,4),minmax(0,1fr));gap:8px}
+.cbtn{display:flex;align-items:center;justify-content:center;gap:10px;min-width:0;min-height:48px;padding:var(--pad-in);border-radius:var(--r2);background:var(--panel2);font-size:var(--fs-b);font-weight:600;text-align:center;transition:background .2s,transform .2s}
+.cbtn span{min-width:0;max-width:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.cbtn ha-icon{--mdc-icon-size:22px;flex:none;color:var(--muted)}
+.cbtn.off{color:var(--muted)}
+.cbtn:active{transform:scale(.985)}
+@media (hover:hover){.cbtn:hover{background:var(--panel3)}}
+@container sf (max-width:700px){.cbtn{flex-direction:column;gap:6px;padding:10px 2px;font-size:var(--fs-s)}}
+@container sf (min-width:701px){.sheet.camsheet{width:min(960px,calc(100vw - 24px),calc((100dvh - 150px) * 16 / 9))}}
+/* Security: alarm and checks beside the activity log, which takes the alarm card's height and scrolls inside it; stacked on a phone */
+@container sf (min-width:701px){
+  .cols.sec{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+  .cols.sec .salarm .grid-checks{grid-template-columns:minmax(0,1fr);flex:1 1 auto}
+  .cols.sec .salarm .grid-checks:has(>:nth-child(6)){grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container sf (max-width:700px){.cols.sec .timeline.scroll.fill{max-height:300px}}
+@media (orientation:landscape) and (max-height:500px){.cols.sec .timeline.scroll.fill{height:0;min-height:200px;max-height:none}}
 
 @media (min-width:1151px){.hhero,.hhero.has-np,.hhero:not(.has-np){grid-template-columns:var(--hcols)}.hhero.one-sec>.hh-i:not(.tall){grid-row:1 / span 2}}
 @media (min-width:1151px){.rooms{grid-template-columns:repeat(var(--rn,4),minmax(0,1fr))}}

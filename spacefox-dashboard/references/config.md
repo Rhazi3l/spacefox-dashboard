@@ -62,7 +62,7 @@ Places come from zones. A zone named like "Work" or "Office" or "School" shows t
 | `door` | first door `binary_sensor` | the front door; `false` hides it |
 | `doorbell` | first doorbell `event.*` | `false` hides it |
 | `door_camera` | the doorbell's or door's sibling camera | opens in the door sheet |
-| `cameras` | every `camera.*` | list of ids or `{entity, name}` |
+| `cameras` | every `camera.*` | the camera row on Home; list of ids or `{entity, name}`. Keep names short ("Office") |
 | `security_sensors` | up to 8 door, window, garage or motion sensors | Security page checks |
 | `media_groups` | none | whole-home speaker groups, shown first in Now playing |
 | `night_room` | first area with "bed" in its id | the Climate "nights" card; `false` hides it |
@@ -74,6 +74,39 @@ Places come from zones. A zone named like "Work" or "Office" or "School" shows t
 | `time_format` | the user's HA setting | 12 or 24 |
 | `currency` | HA's currency | Energy money |
 | `temperature_unit` | HA's unit system | `°C` or `°F`; bands are converted |
+
+## Links that open a camera
+
+`/<dashboard>/home?camera=<name>` opens that camera, playing, where `<name>` is the entity ID without `camera.`. The parameter leaves the URL once used. It is made for notifications: set it as `clickAction` (Android) or `url` (iPhone). Two useful automations, built only when the user asks, because they send notifications:
+
+```yaml
+alias: Doorbell
+triggers:
+  - trigger: state
+    entity_id: event.front_door_chime
+    not_from: [unknown, unavailable]   # a restart restores the event and must not ring
+    not_to: [unknown, unavailable]
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      title: Doorbell
+      message: Someone is at the front door. Tap to see the camera.
+      data: { tag: doorbell, channel: Doorbell, importance: high, priority: high, ttl: 0, clickAction: "/dashboard-spacefox/home?camera=front_door" }
+```
+
+For movement while away, trigger the same way on each camera's motion `event.*`, require everyone to be away, and let plain motion notify at most once every 15 minutes (pets), while a person always notifies:
+
+```yaml
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.to_state.attributes.event_type == 'camera_person'
+         or (trigger.to_state.attributes.event_type == 'camera_motion'
+             and (this.attributes.last_triggered is none
+                  or now() - this.attributes.last_triggered > timedelta(minutes=15))) }}
+```
+
+The event types above are the Nest integration's; other cameras name theirs differently. Nest cameras send only the events turned on in the Google Home app.
 
 ## Events (the day arc)
 
