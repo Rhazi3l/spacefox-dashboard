@@ -2,9 +2,11 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
-let CAMERAS = [], WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
+let CAMERAS = [], CAM_EV = {}, WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
+const camWord = (t = '') => (/person/.test(t) ? 'Person seen' : /motion/.test(t) ? 'Movement' : /animal|pet/.test(t) ? 'Animal seen' : /vehicle/.test(t) ? 'Vehicle seen' : '');
+const LOG_IDS = () => [ALARM, DOOR, BELL, ...PEOPLE.map((p) => p[2]), ...Object.keys(CAM_EV)].filter(Boolean);
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
 // Colours are theme tokens (dark and light values live in CSS), so SVG takes them through style="", never presentation attributes.
 const ACCENT = 'var(--accent)', TEAL = 'var(--cost)', MAG = 'var(--gas)', LINE = 'var(--line)';
@@ -77,6 +79,7 @@ function configure(hass, c) {
   DOOR_CAM = c.door_camera ?? sib(BELL, (x) => x.startsWith('camera.')) ?? sib(DOOR, (x) => x.startsWith('camera.'));
   CAMERAS = (c.cameras || of('camera')).map(ent).map((x) => [x.entity, x.name || fn(x.entity)]);
   if (DOOR_CAM && !CAMERAS.some(([id]) => id === DOOR_CAM)) CAMERAS.unshift([DOOR_CAM, fn(DOOR_CAM)]);
+  CAM_EV = Object.fromEntries(CAMERAS.map(([id]) => [sib(id, (x) => x.startsWith('event.') && x !== BELL && (dc(x) === 'motion' || /motion|person/.test(x))), id]).filter(([e]) => e)); // a camera's own motion or person event
   MEDIA_HOME = (c.media_groups || []).map((id) => [fn(id), id]);
   NIGHT_ROOM = c.night_room === false ? null : AREAS.find((a) => (c.night_room ? a.id === c.night_room : /bed/i.test(a.id))) || null;
   EVENTS = (c.events || []).map(ent).map((x) => ({ entity: x.entity, name: x.name || fn(x.entity), icon: x.icon || S[x.entity]?.attributes.icon || 'mdi:calendar-clock', state: x.state || 'on' }));
@@ -304,7 +307,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     if (first) { this._render(); this._maybeLoad(6e4); if (this.isConnected) this._camLink(); return; }
     let changed = false;
     // Home arc and Security activity pick up a door, doorbell, alarm (or feeder) change a few seconds later.
-    const live = this._loadedAt && ({ home: [[DOOR, BELL, ALARM, ...EVENTS.map((x) => x.entity)].filter(Boolean), () => this._loadPast()], security: [[ALARM, DOOR, BELL, ...PEOPLE.map((p) => p[2])].filter(Boolean), () => this._load()] })[this._page];
+    const live = this._loadedAt && ({ home: [[DOOR, BELL, ALARM, ...EVENTS.map((x) => x.entity)].filter(Boolean), () => this._loadPast()], security: [LOG_IDS(), () => this._load()] })[this._page];
     if (live) { const k = `${this._page}|${live[0].map((id) => hass.states[id]?.last_changed).join()}`; if (this._pastK?.startsWith(this._page + '|') && k !== this._pastK) { clearTimeout(this._pastT); this._pastT = setTimeout(live[1], 4000); } this._pastK = k; }
     // A pending override ends when the device reports anything new (or its own test says it arrived).
     for (const [id, o] of this._opt) { const s = hass.states[id]; if (!s || (o.done ? o.done(s) : s.last_updated !== o.lu)) { this._opt.delete(id); changed = true; } }
@@ -391,8 +394,8 @@ class SpacefoxDashboardCard extends HTMLElement {
           this._stats(ids, 'day', 0, ['change'], new Date(Math.min(new Date(y - 1, m, 1), Date.now() - 396 * 864e5)), new Date(Math.max(new Date(y - 1, m + 1, 1), Date.now() - 364 * 864e5))), this._stats(ids, 'month', 0, ['change'], new Date(y - 2, m, 1))]);
       } else if (p === 'security') {
         const res = await this._hass.callWS({ type: 'logbook/get_events', start_time: new Date(Date.now() - 48 * 36e5).toISOString(),
-          entity_ids: [ALARM, DOOR, BELL, ...PEOPLE.map((p) => p[2])].filter(Boolean) });
-        d.log = res.filter((e) => !gone(e.state)).reverse();
+          entity_ids: LOG_IDS() });
+        d.log = res.filter((e) => !gone(e.state) && (!CAM_EV[e.entity_id] || camWord(e.attributes?.event_type))).reverse();
       } else if (p === 'system' && this._hass.user?.is_admin) {
         d.logs = (await this._hass.callWS({ type: 'system_log/list' })).filter((e) => e.level === 'ERROR');
       }
@@ -1210,24 +1213,23 @@ class SpacefoxDashboardCard extends HTMLElement {
     const sensors = [...new Set([DOOR, ...SEC_SENSORS].filter(Boolean))].map((id) => { const w = SEC_WORD[this._hass.states[id]?.attributes.device_class] || ['mdi:eye-outline', 'On', 'Off'];
       return [id, nm(id), w[0], (v) => (gone(v) ? 'Offline' : v === 'on' ? w[1] : w[2]), (v) => (gone(v) ? false : v !== 'on')]; });
     const label = { ...(ALARM ? { [ALARM]: 'Alarm' } : {}), ...(DOOR ? { [DOOR]: nm(DOOR) } : {}), ...(BELL ? { [BELL]: 'Doorbell' } : {}) };
-    const when = (e) => (e.entity_id === BELL ? 'Rang' : e.entity_id.startsWith('person.') ? (e.state === 'home' ? 'Arrived home' : e.state === 'not_home' ? 'Left' : `At ${e.state}`) :
+    const when = (e) => (CAM_EV[e.entity_id] ? camWord(e.attributes?.event_type) : e.entity_id === BELL ? 'Rang' : e.entity_id.startsWith('person.') ? (e.state === 'home' ? 'Arrived home' : e.state === 'not_home' ? 'Left' : `At ${e.state}`) :
       e.entity_id === DOOR ? (e.state === 'on' ? 'Opened' : 'Closed') : e.entity_id === ALARM && MODE_WORD[e.state] ? MODE_WORD[e.state] : ((t) => t.charAt(0).toUpperCase() + t.slice(1))(String(e.state).replace(/_/g, ' ')));
     const sens = sensors.map(([id, n, i, f, ok]) => { const v = this._st(id)?.state; return this._check(i, n, f(v), ok(v) ? true : armed || gone(v) ? false : null, () => this._more(id)); }).join('')
       + (PEOPLE.length ? this._check('mdi:account-multiple', 'People', home.length === PEOPLE.length ? (PEOPLE.length === 1 ? `${home[0]} home` : 'Everyone home') : home.length ? `${home.join(', ')} home` : 'Nobody home', home.length ? true : null) : '')
       + (BELL ? this._check('mdi:bell-outline', 'Doorbell', chime && !gone(chime.state) ? `Rang ${rel(chime.state)}` : 'No rings', undefined, watch) : '');
-    const logIds = [ALARM, DOOR, BELL, ...PEOPLE.map((p) => p[2])].filter(Boolean);
     return `
-    <div class="cols sec">
+    <div class="cols sec"><div class="vstack">
     <section class="panel salarm">${this._head(ALARM ? 'mdi:shield-home' : 'mdi:shield-outline', ALARM ? 'Alarm' : 'Sensors')}
         ${ALARM ? this._modeSeg() : ''}
         ${s?.attributes.code_format ? '<div class="muted tiny pad">Choosing a mode opens the keypad</div>' : ''}
         <div class="grid-checks">${sens}</div></section>
-      <section class="panel">${this._head('mdi:history', 'Activity, last 48 h', '', { count: this._data.log ? this._data.log.length : null, all: ['log', () => this._logbook(logIds, 48), 'Activity log'] })}
-        <div class="timeline scroll fill">${(this._data.log || []).slice(0, 200).map((e, k, all) => { const t = ms(e.when), dh = !k || dayOf(t) !== dayOf(ms(all[k - 1].when));
-          return `${dh ? `<div class="eyebrow tday">${dayOf(t)}</div>` : ''}<button class="ev" ${this._a(e.entity_id === BELL && DOOR_CAM ? watch : () => this._more(e.entity_id))}><span class="t mono">${hhmm(t)}</span><span class="dot ${e.entity_id === ALARM ? 'accent' : ''}"></span>
-          <div class="grow min0"><div class="h3">${esc(when(e))}</div><div class="muted tiny">${esc(label[e.entity_id] || e.name || '')}</div></div></button>`; }).join('') || `<div class="muted small">${this._data.log ? 'No activity in the last 48 hours' : 'Loading…'}</div>`}</div>
-        ${this._data.log ? `<div class="afoot">${[[DOOR, 'mdi:door-open', 'Door opens', (e) => e.state === 'on'], [BELL, 'mdi:bell-outline', 'Doorbell rings', () => true], [ALARM, 'mdi:shield-outline', 'Alarm changes', () => true]].filter(([id]) => id).map(([id, ic, l, ok]) => {
-          const n = this._data.log.filter((e) => e.entity_id === id && ok(e)).length; return `<button class="atile" ${this._a(() => this._logbook([id], 48))}><ha-icon icon="${ic}"></ha-icon><b class="mono">${n}</b><span class="muted small">${l}</span></button>`; }).join('')}</div>` : ''}</section></div>`;
+      <section class="panel seccnt">${this._head('mdi:counter', 'Last 48 hours')}<div class="afoot">${[[DOOR, 'mdi:door-open', 'Door opens', (e) => e.state === 'on'], [BELL, 'mdi:bell-outline', 'Doorbell rings', () => true], [Object.keys(CAM_EV), 'mdi:account-eye-outline', 'People on camera', (e) => /person/.test(e.attributes?.event_type)], [ALARM, 'mdi:shield-outline', 'Alarm changes', () => true]].filter(([id]) => id?.length).map(([id, ic, l, ok]) => {
+          const ids = [].concat(id), n = this._data.log ? this._data.log.filter((e) => ids.includes(e.entity_id) && ok(e)).length : '–'; return `<button class="atile" ${this._a(() => this._logbook(ids, 48))}><ha-icon icon="${ic}"></ha-icon><b class="mono">${n}</b><span class="muted small">${l}</span></button>`; }).join('')}</div></section></div>
+      <section class="panel">${this._head('mdi:history', 'Activity', '', { count: this._data.log ? this._data.log.length : null, all: ['log', () => this._logbook(LOG_IDS(), 48), 'Activity log'] })}
+        <div class="timeline scroll fill">${(this._data.log || []).slice(0, 200).map((e, k, all) => { const t = ms(e.when), dh = !k || dayOf(t) !== dayOf(ms(all[k - 1].when)), cam = CAM_EV[e.entity_id];
+          return `${dh ? `<div class="eyebrow tday">${dayOf(t)}</div>` : ''}<button class="ev" ${this._a(cam ? () => this._openCam(cam) : e.entity_id === BELL && DOOR_CAM ? watch : () => this._more(e.entity_id))}><span class="t mono">${hhmm(t)}</span><span class="dot ${e.entity_id === ALARM ? 'accent' : ''}"></span>
+          <span class="evl"><span class="h3">${esc(when(e))}</span><span class="muted small ellip">${esc((cam && CAMERAS.find(([id]) => id === cam)?.[1]) || (e.entity_id === ALARM ? '' : label[e.entity_id] || e.name) || '')}</span></span></button>`; }).join('') || `<div class="muted small">${this._data.log ? 'No activity in the last 48 hours' : 'Loading…'}</div>`}</div></section></div>`;
   }
 
   _pageRoom(key) {
@@ -2475,13 +2477,21 @@ input[type=range]{-webkit-appearance:none;appearance:none;cursor:pointer;height:
 @media (hover:hover){.cbtn:hover{background:var(--panel3)}}
 @container sf (max-width:700px){.cbtn{flex-direction:column;gap:6px;padding:10px 2px;font-size:var(--fs-s)}}
 @container sf (min-width:701px){.sheet.camsheet{width:min(960px,calc(100vw - 24px),calc((100dvh - 150px) * 16 / 9))}}
-/* Security: alarm and checks beside the activity log, which takes the alarm card's height and scrolls inside it; stacked on a phone */
+/* Security: alarm and counts beside the activity log. On a desktop the pair fills the screen (up to 1000px) and the log scrolls inside its card; stacked on a phone. */
+.evl{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px}
+.evl .h3{flex:none;font-size:var(--fs-b)}
+.cols.sec .ev{padding-block:6px;min-height:36px}
+@media (pointer:coarse){.cols.sec .ev{min-height:42px}}
+.cols.sec .seccnt.seccnt .afoot.afoot{flex:1 1 auto;margin:0;grid-template-columns:repeat(2,minmax(0,1fr))}
+.seccnt .atile{align-content:center}
 @container sf (min-width:701px){
   .cols.sec{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
-  .cols.sec .salarm .grid-checks{grid-template-columns:minmax(0,1fr);flex:1 1 auto}
+  .cols.sec .salarm .grid-checks{grid-template-columns:minmax(0,1fr)}
   .cols.sec .salarm .grid-checks:has(>:nth-child(6)){grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-@container sf (max-width:700px){.cols.sec .timeline.scroll.fill{max-height:300px}}
+@media (min-height:501px){@container sf (min-width:701px){.cols.sec{min-height:min(1000px,calc(100dvh - var(--header-height,56px) - 134px))}}}
+@media (min-height:900px){@container sf (min-width:701px){.cols.sec .seccnt.seccnt .afoot.afoot{grid-template-columns:minmax(0,1fr)}}}
+@container sf (max-width:700px){.cols.sec .timeline.scroll.fill{max-height:400px}}
 @media (orientation:landscape) and (max-height:500px){.cols.sec .timeline.scroll.fill{height:0;min-height:200px;max-height:none}}
 
 @media (min-width:1151px){.hhero,.hhero.has-np,.hhero:not(.has-np){grid-template-columns:var(--hcols)}.hhero.one-sec>.hh-i:not(.tall){grid-row:1 / span 2}}

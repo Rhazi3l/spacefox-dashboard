@@ -64,10 +64,11 @@ The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System
 
 ## Security: "Is the house secure?"
 
-Alarm and activity sit side by side on desktop, at one height, and stack on a phone.
+Two columns that fill the screen on desktop (up to 1000 px): alarm and counts on the left, activity on the right. They stack on a phone in that order.
 
-- **Alarm card:** the mode selector (only supported modes; arming Away while someone is home takes a second tap) and the sensor checks.
-- **Activity, last 48 h:** alarm, door, doorbell and people, grouped by day, scrolling inside the card, with counts below. A doorbell row, and the Doorbell check, open the front door sheet with its camera playing.
+- **Alarm card:** the mode selector (only supported modes; arming Away while someone is home takes a second tap) and the sensor checks. The Doorbell check opens the front door sheet with its camera playing.
+- **Last 48 hours:** how often the door opened, the doorbell rang, a camera saw a person and the alarm changed. Each count opens its logbook.
+- **Activity:** alarm, door, doorbell, people, and person or movement events from the cameras, grouped by day, one line per event (what, then where), scrolling inside the card. A camera or doorbell row opens that camera. Sound events are left out.
 
 Cameras are on Home. Do not repeat them here.
 

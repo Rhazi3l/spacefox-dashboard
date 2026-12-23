@@ -62,7 +62,7 @@ Places come from zones. A zone named like "Work" or "Office" or "School" shows t
 | `door` | first door `binary_sensor` | the front door; `false` hides it |
 | `doorbell` | first doorbell `event.*` | `false` hides it |
 | `door_camera` | the doorbell's or door's sibling camera | opens in the door sheet |
-| `cameras` | every `camera.*` | the camera row on Home; list of ids or `{entity, name}`. Keep names short ("Office") |
+| `cameras` | every `camera.*` | the camera row on Home; list of ids or `{entity, name}`. Keep names short ("Office"). A camera's own motion or person `event.*` is found by itself and listed in Security's activity |
 | `security_sensors` | up to 8 door, window, garage or motion sensors | Security page checks |
 | `media_groups` | none | whole-home speaker groups, shown first in Now playing |
 | `night_room` | first area with "bed" in its id | the Climate "nights" card; `false` hides it |
