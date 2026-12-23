@@ -2,7 +2,7 @@
 // drawn by one custom card per view from the logged-in hass object. No token, no external requests.
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.7.1';
+const VERSION = '1.7.2';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], CAM_EV = {}, WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 const camWord = (t = '') => (/person/.test(t) ? 'Person seen' : /motion/.test(t) ? 'Movement' : /animal|pet/.test(t) ? 'Animal seen' : /vehicle/.test(t) ? 'Vehicle seen' : '');
@@ -769,16 +769,31 @@ class SpacefoxDashboardCard extends HTMLElement {
     return !bar.length || bar.some((x) => x.state === 'playing');
   }
   // Previous, play/pause and next, only where the player takes them (a PlayStation takes none).
+  // Position in a podcast or other long item: a player that can seek (feature bit 2) but has no previous or next (16, 32), and reports position and length.
+  _seekable(id) {
+    const s = this._st(id), a = s?.attributes || {}, f = a.supported_features || 0, dur = num(a.media_duration), at = num(a.media_position);
+    if (!(f & 2) || (f & 48) || !dur || at === null || !['playing', 'paused', 'buffering'].includes(s.state)) return null;
+    const run = s.state === 'playing' && a.media_position_updated_at ? Math.max(0, (Date.now() - ms(a.media_position_updated_at)) / 1000) : 0, pos = Math.min(dur, at + run);
+    return { pos, dur, pct: Math.round((pos / dur) * 100) };
+  }
+  _skip(id, by) {
+    const k = this._seekable(id); if (!k) return;
+    const to = Math.max(0, Math.min(k.dur - 1, k.pos + by));
+    // Shown at once, so quick taps add up instead of starting from the old position.
+    this._pend([id], { attrs: { media_position: to, media_position_updated_at: new Date().toISOString() } }, { quiet: true });
+    this._call('media_player.media_seek', { entity_id: id, seek_position: to }).catch((e) => { this._opt.delete(id); this._toast(`Couldn't skip: ${e.message || e}`); this._render(); });
+  }
   _transport(id, name) {
     const s = this._st(id), f = s?.attributes.supported_features || 0, on = s?.state === 'playing', any = s?.state === 'on'; // a streamer only says 'on', so its button is play-pause
-    return TRANSPORT.filter(([, , , bits]) => (f & bits) === bits).map(([i, svc, l]) => `<button aria-label="${l || (any ? 'Play or pause' : on ? 'Pause' : 'Play')} ${esc(name)}" ${this._a(() => this._call('media_player.' + svc, { entity_id: id }))}><ha-icon icon="${i || (any ? 'mdi:play-pause' : on ? 'mdi:pause' : 'mdi:play')}"></ha-icon></button>`).join('');
+    const jump = (by, i, l) => (this._seekable(id) ? `<button aria-label="${l} ${esc(name)}" title="${l}" ${this._a(() => this._skip(id, by))}><ha-icon icon="${i}"></ha-icon></button>` : '');
+    return jump(-15, 'mdi:rewind-15', 'Back 15 seconds') + TRANSPORT.filter(([, , , bits]) => (f & bits) === bits).map(([i, svc, l]) => `<button aria-label="${l || (any ? 'Play or pause' : on ? 'Pause' : 'Play')} ${esc(name)}" ${this._a(() => this._call('media_player.' + svc, { entity_id: id }))}><ha-icon icon="${i || (any ? 'mdi:play-pause' : on ? 'mdi:pause' : 'mdi:play')}"></ha-icon></button>`).join('') + jump(30, 'mdi:fast-forward-30', 'Forward 30 seconds');
   }
   _npTile(media) {
     if (!media.length) return '';
-    const i = (this._npi || 0) % media.length, [n, id] = media[i], s = this._st(id), a = s.attributes, playing = s.state === 'playing', tv = this._tvNow(id), pic = a.entity_picture_local || a.entity_picture || tv?.pic;
+    const i = (this._npi || 0) % media.length, [n, id] = media[i], s = this._st(id), a = s.attributes, playing = s.state === 'playing', tv = this._tvNow(id), pct = tv?.pct ?? this._seekable(id)?.pct, pic = a.entity_picture_local || a.entity_picture || tv?.pic;
     const ctl = this._transport(id, n) + (media.length > 1 ? `<button class="np-more" aria-label="Show the next player" ${this._a(() => { this._npi = i + 1; this._render(); })}>${i + 1}/${media.length}</button>` : '');
     return `<div class="hh-np"><button class="np-info" aria-label="${esc(n)} details" ${tv?.title ? 'aria-haspopup="dialog"' : ''} ${this._a(() => { if (tv?.title) { this._tvId = id; this._openSheet('tv'); } else this._more(id); })}><span class="np-art ${tv?.exact ? 'wide' : ''}">${pic ? `<img src="${esc(pic)}" alt="" referrerpolicy="no-referrer">` : `<ha-icon icon="${this._tvApp(id) ? 'mdi:television-play' : 'mdi:music'}"></ha-icon>`}</span>
-      <span class="np-txt"><b class="np-t ellip mq"><span>${esc(a.media_title || tv?.title || this._tvApp(id) || this._fmt(s))}</span></b><span class="muted small ellip mq"><span>${esc((tv?.title ? [tv.at, tv.sub, this._tvApp(id), media.length > 1 && n] : [a.media_artist, n]).filter(Boolean).join(' · '))}</span></span>${tv?.pct != null ? `<span class="np-bar" aria-hidden="true"><i style="width:${tv.pct}%"></i></span>` : ''}</span></button>
+      <span class="np-txt"><b class="np-t ellip mq"><span>${esc(a.media_title || tv?.title || this._tvApp(id) || this._fmt(s))}</span></b><span class="muted small ellip mq"><span>${esc((tv?.title ? [tv.at, tv.sub, this._tvApp(id), media.length > 1 && n] : [a.media_artist, n]).filter(Boolean).join(' · '))}</span></span>${pct != null ? `<span class="np-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ''}</span></button>
       ${ctl ? `<div class="np-ctl mini-btns">${ctl}</div>` : ''}</div>`;
   }
   _mediaRow(id, name, ctl) {
@@ -2477,7 +2492,7 @@ input[type=range]{-webkit-appearance:none;appearance:none;cursor:pointer;height:
 @media (hover:hover){.cbtn:hover{background:var(--panel3)}}
 @container sf (max-width:700px){.cbtn{flex-direction:column;gap:6px;padding:10px 2px;font-size:var(--fs-s)}}
 @container sf (min-width:701px){.sheet.camsheet{width:min(960px,calc(100vw - 24px),calc((100dvh - 150px) * 16 / 9))}}
-/* Security: alarm and counts beside the activity log. On a desktop the pair fills the screen (up to 1000px) and the log scrolls inside its card; stacked on a phone. */
+/* Security: alarm and counts beside the activity log. The left column sets the height and the log scrolls inside its card; stacked on a phone. */
 .evl{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px}
 .evl .h3{flex:none;font-size:var(--fs-b)}
 .cols.sec .ev{padding-block:6px;min-height:36px}
@@ -2489,8 +2504,6 @@ input[type=range]{-webkit-appearance:none;appearance:none;cursor:pointer;height:
   .cols.sec .salarm .grid-checks{grid-template-columns:minmax(0,1fr)}
   .cols.sec .salarm .grid-checks:has(>:nth-child(6)){grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-@media (min-height:501px){@container sf (min-width:701px){.cols.sec{min-height:min(1000px,calc(100dvh - var(--header-height,56px) - 134px))}}}
-@media (min-height:900px){@container sf (min-width:701px){.cols.sec .seccnt.seccnt .afoot.afoot{grid-template-columns:minmax(0,1fr)}}}
 @container sf (max-width:700px){.cols.sec .timeline.scroll.fill{max-height:400px}}
 @media (orientation:landscape) and (max-height:500px){.cols.sec .timeline.scroll.fill{height:0;min-height:200px;max-height:none}}
 
