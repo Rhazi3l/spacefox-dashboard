@@ -159,6 +159,9 @@ A card that holds its own controls (the playing tile) never lifts; its buttons p
 - **"Since" times survive a restart.** Home Assistant resets every `last_changed` when it restarts, so the card reads history for those.
 - **The Security list keeps real changes only.** A template reload or a sensor dropping out logs the old state again.
 - **Labels wrap.** Text is cut only where the full version is one tap away.
+- **A frozen reading says so.** A sensor that stops reporting keeps its last value for ever, so after `stale_after` hours the value turns grey and shows its age, and it raises no alerts.
+- **A comparison names what it compares with.** "11% lower than Sept–Nov", never "than expected": the months before can themselves be high.
+- **Every chart has a text version** in its `aria-label`: range and latest value.
 - **An offline lamp has no switch**, because the switch could not work.
 
 ## 9. Gotchas

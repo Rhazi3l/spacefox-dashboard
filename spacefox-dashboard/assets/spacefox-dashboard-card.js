@@ -3,9 +3,9 @@
 // and only while a title from the optional TV titles set-up plays (references/tv-titles.md).
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
-let CAMERAS = [], CAM_EV = {}, WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], OFF_IGNORE = [], LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
+let CAMERAS = [], CAM_EV = {}, WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], OFF_IGNORE = [], STALE = 24, LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 const camWord = (t = '') => (/person/.test(t) ? 'Person seen' : /motion/.test(t) ? 'Movement' : /animal|pet/.test(t) ? 'Animal seen' : /vehicle/.test(t) ? 'Vehicle seen' : '');
 const LOG_IDS = () => [ALARM, DOOR, BELL, ...PEOPLE.map((p) => p[2]), ...Object.keys(CAM_EV)].filter(Boolean);
 let NIGHT_ROOM = null, EVENTS = [], SEC_SENSORS = [], LAMP = {}, ALARM_MODES = [], CFG_KEY = '';
@@ -44,7 +44,7 @@ function configure(hass, c) {
   H12 = c.time_format === 12 ? true : c.time_format === 24 ? false : hass.locale?.time_format === '12' ? true : hass.locale?.time_format === '24' ? false : undefined;
   if (H12 === undefined) H12 = !!new Intl.DateTimeFormat(hass.locale?.time_format === 'system' ? undefined : LOCALE, { hour: 'numeric' }).resolvedOptions().hour12;
   TF = (c.temperature_unit || hass.config?.unit_system?.temperature) === '°F';
-  BAT_LOW = c.battery_low ?? 15; BAT_IGNORE = c.battery_ignore || []; OFF_IGNORE = c.offline_ignore || [];
+  BAT_LOW = c.battery_low ?? 15; BAT_IGNORE = c.battery_ignore || []; OFF_IGNORE = c.offline_ignore || []; STALE = c.stale_after ?? 24;
   const outdoor = (aid) => !!aid && /outside|outdoor|garden|yard|patio|balcon|balkon|exterior|ext[eé]rieur|terra[cs]|garten|au(ss|ß)en|jardi|jardí|giardin|esterno|tuin|buiten|varanda|veranda/i.test(`${aid} ${A[aid]?.name || ''}`.replace(/wintergarten/gi, '')); // a Wintergarten is indoors
   const skip = new Set(c.exclude_areas || []);
   const listed = (c.rooms || Object.keys(A).filter((aid) => !outdoor(aid) && !skip.has(aid))).map((r) => (typeof r === 'string' ? { area: r } : r));
@@ -409,7 +409,7 @@ class SpacefoxDashboardCard extends HTMLElement {
         const en = await loadEnergy(this._hass, this._config || {}); if (!en) { d.none = true; throw new Error('no-energy'); }
         const ids = ['elec', 'gas', 'elecCost', 'gasCost'].flatMap((k) => en[k]);
         const n = new Date(), y = n.getFullYear(), m = n.getMonth();
-        [d.daily, d.lyDaily, d.monthly] = await Promise.all([this._stats(ids, 'day', 200, ['change']),
+        [d.outDay, d.daily, d.lyDaily, d.monthly] = await Promise.all([OUTSIDE && EN.gas?.length ? this._stats([OUTSIDE], 'day', 200, ['mean']).catch(() => null) : null, this._stats(ids, 'day', 200, ['change']),
           this._stats(ids, 'day', 0, ['change'], new Date(Math.min(new Date(y - 1, m, 1), Date.now() - 396 * 864e5)), new Date(Math.max(new Date(y - 1, m + 1, 1), Date.now() - 364 * 864e5))), this._stats(ids, 'month', 0, ['change'], new Date(y - 2, m, 1))]);
       } else if (p === 'security') {
         const res = await this._hass.callWS({ type: 'logbook/get_events', start_time: new Date(Date.now() - 48 * 36e5).toISOString(),
@@ -529,7 +529,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const sid = gid + 's', inv = (y) => lo - pad + ((h - y) / h) * (hi - lo + 2 * pad);
     const stroke = comfort ? `url(#${sid})` : color, dotC = comfort ? lineTemp(last.v) : color;
     const hov = this._h((f) => { const p = nearest(pts, x0 + f * (x1 - x0)); return { x: fx(p.t), y: fy(p.v), html: `${lab(p.t)} · <b>${r(p.v)}</b>` }; });
-    return `<div class="spark ${cls} ${act ? 'click' : ''}" ${act ? this._a(act) : ''}><div class="sp-plot" ${hov} style="--c:${dotC}"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+    return `<div class="spark ${cls} ${act ? 'click' : ''}" ${act ? this._a(act) : ''}><div class="sp-plot" ${hov} style="--c:${dotC}"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(`Chart, ${lab(x0)} to ${lab(x1)}: from ${r(Math.min(...vs))} to ${r(Math.max(...vs))}, latest ${r(last.v)}`)}">
       <defs><linearGradient id="${gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:${color};stop-opacity:.22"/><stop offset="1" style="stop-color:${color};stop-opacity:0"/></linearGradient>
       ${comfort ? `<linearGradient id="${sid}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="${h}">${Array.from({ length: 17 }, (_, i) => `<stop offset="${i / 16}" style="stop-color:${lineTemp(inv((i / 16) * h))}"/>`).join('')}</linearGradient>` : ''}</defs>
       ${[0, 0.5, 1].map((f) => `<line x1="0" x2="${w}" y1="${h * f}" y2="${h * f}" class="gl"/>`).join('')}
@@ -555,7 +555,7 @@ class SpacefoxDashboardCard extends HTMLElement {
       return { x: X(t) / w, y: null, html: `<em>${lab ? lab(t) : `${new Date(t).toLocaleDateString(LOCALE, { weekday: 'short' })} ${hhmm(t)}`}</em>${rows.map(({ s, p }) => `<div><i style="background:${s.color}"></i>${esc(s.name)} <b>${fmt(p.v)}</b></div>`).join('')}` }; });
     const line = (s) => curve(s.p.map((q) => [X(q.t), Y(q.v)]));
     return `<div class="chart lines ${cls}"><div class="plot" ${hov}>${R.map((v) => `<span class="reflbl" style="top:${pct(Y(v), h)}%">${fmt(v).replace('.0', '')}</span>`).join('')}<span class="ylbl" title="Highest">${fmt(hi)}</span><span class="ylbl lo" title="Lowest">${fmt(lo)}</span>
-      <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs>${S.map((s, k) => `<linearGradient id="${gid}-${k}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:${s.color};stop-opacity:.22"/><stop offset="1" style="stop-color:${s.color};stop-opacity:0"/></linearGradient>`).join('')}</defs>
+      <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(`Chart. ${S.map((s) => { const v = s.p.map((q) => q.v); return `${s.name}: from ${fmt(Math.min(...v))} to ${fmt(Math.max(...v))}, latest ${fmt(v[v.length - 1])}`; }).join('. ')}`)}"><defs>${S.map((s, k) => `<linearGradient id="${gid}-${k}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:${s.color};stop-opacity:.22"/><stop offset="1" style="stop-color:${s.color};stop-opacity:0"/></linearGradient>`).join('')}</defs>
       ${[0, 0.5, 1].map((f) => `<line x1="0" x2="${w}" y1="${h * f}" y2="${h * f}" class="gl"/>`).join('')}
       ${R.map((v) => `<line x1="0" x2="${w}" y1="${Y(v)}" y2="${Y(v)}" class="ref"/>`).join('')}
       ${days.map((t) => `<line x1="${X(t)}" x2="${X(t)}" y1="0" y2="${h}" class="gl dash"/>`).join('')}
@@ -591,7 +591,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     const dl = deltas ? rows.map((r, i) => { const a = totOf(r), b = r.ref || 0; if (!b) return ''; const pc = Math.round((a / b - 1) * 100), bh = Math.max(bw, (a / max) * (h - top));
       return `<text x="${(i * slot + slot / 2).toFixed(1)}" y="${(h - bh - 6).toFixed(1)}" class="tk dlt" text-anchor="middle">${pc > 0 ? '+' : pc < 0 ? '−' : ''}${Math.abs(pc)}%</text>`; }).join('') : '';
     const bubble = deltas ? dl : hr ? `<g class="bubble"><rect x="${hx - 34}" y="0" width="68" height="20" rx="10"/><text x="${hx}" y="14" text-anchor="middle">${fmt(hv)}</text></g>` : '';
-    return `<div class="chart bars" ${hov}><svg viewBox="0 0 ${w} ${h + 18}" preserveAspectRatio="xMidYMid meet">
+    return `<div class="chart bars" ${hov}><svg viewBox="0 0 ${w} ${h + 18}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(`Bar chart. ${rows.map((r) => `${label(r.t)}: ${keys.map((k, j) => `${names[j] || ''} ${fmt(r[k] || 0)}${unit}`.trim()).join(', ')}`).join('. ')}`)}">
       <line x1="0" x2="${w}" y1="${h}" y2="${h}" class="gl dash"/>${bars}${bubble}
       ${rows.map((r, i) => ((hi - i) % every === 0 ? `<text x="${i * slot + slot / 2}" y="${h + 15}" class="tk ${i === hi ? 'on' : ''}" text-anchor="middle">${label(r.t)}</text>` : '')).join('')}</svg></div>`;
   }
@@ -649,13 +649,22 @@ class SpacefoxDashboardCard extends HTMLElement {
     return `<span class="scl" aria-hidden="true"><span class="scl-b" style="left:${p(b0)}%;width:${(p(b1) - p(b0)).toFixed(1)}%"></span><i style="left:${p(v)}%;${l && l.tone !== 'ok' ? `background:${l.color}` : ''}"></i></span>`;
   }
   // One plain sentence for a room: temperature first, then air only when it is off.
+  // When a reading stopped: the last sign of life from any entity on the sensor's device, if over `stale_after` hours ago (24 by default, false = never). Several sensors count as stopped only when all have. Nothing is flagged while the app itself is out of date.
+  _stale(l) {
+    if (!STALE) return 0;
+    const S = this._hass.states, E = this._hass.entities || {}, ids = this._ids(l).filter((id) => S[id] && !gone(S[id].state)); if (!ids.length) return 0;
+    if (this._devE !== E) { this._devE = E; this._devM = new Map(); for (const e of Object.values(E)) if (e.device_id) (this._devM.get(e.device_id) || this._devM.set(e.device_id, []).get(e.device_id)).push(e.entity_id); }
+    if (this._newS !== S) { this._newS = S; this._new = Object.values(S).reduce((a, x) => (x.last_updated > a ? x.last_updated : a), ''); }
+    const seen = ids.map((id) => Math.max(...[id, ...(this._devM.get(E[id]?.device_id) || [])].filter((x) => S[x] && !gone(S[x].state)).map((x) => ms(S[x].last_updated))));
+    const t = Math.max(...seen); return Date.now() - ms(this._new) < 6e5 && Date.now() - t > STALE * 36e5 ? t : 0;
+  }
   _say(t, h, c) {
     const T = { Cold: 'Too cold', Cool: 'A little cool', Comfortable: 'Comfortable', Warm: 'A little warm', Hot: 'Too warm' }, H = { 'Very dry': 'very dry air', Dry: 'dry air', Humid: 'humid', 'Very humid': 'very humid' }, C = { Stuffy: 'stuffy', 'Open a window': 'open a window', 'Poor air': 'poor air' };
     const parts = [t !== null ? T[LEVELS.temp(t).word] : null, h !== null ? H[LEVELS.hum(h).word] : null, c !== null ? C[LEVELS.co2(c).word] : null].filter(Boolean);
     return parts.length ? parts.join(', ').replace(/^./, (x) => x.toUpperCase()) : 'No readings';
   }
   _short(a, id) { const n = this._hass.states[id]?.attributes.friendly_name || id; return n.replace(new RegExp(`^${a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+`, 'i'), '') || n; }
-  _rname(a, dim) { return `<div class="rname ${dim ? 'dim' : ''}"><ha-icon icon="${a.icon}"></ha-icon><span class="ellip">${esc(a.name)}</span></div>`; }
+  _rname(a, dim) { return `<div class="rname ${dim ? 'dim' : ''}"><ha-icon icon="${a.icon}"></ha-icon><span class="ellip" role="heading" aria-level="2">${esc(a.name)}</span></div>`; }
   _ring(frac, size, inner, { color = ACCENT, track = LINE, width = 6 } = {}) {
     const r = size / 2 - 6, f = Math.max(0, Math.min(1, frac || 0)), h = size / 2;
     return `<div class="ring" style="width:${size}px;height:${size}px" data-track="${track}" data-w="${width}"><svg viewBox="0 0 ${size} ${size}">${this._ticks((x) => (x < f ? color : null), { n: 48, full: true, cx: h, cy: h, r0: r - 6, r1: r + 3 })}</svg>
@@ -861,6 +870,7 @@ class SpacefoxDashboardCard extends HTMLElement {
     // Needs attention: [icon, text, tone, action]. Each action goes where the problem can be dealt with.
     const alerts = [];
     for (const a of AREAS) {
+      if (this._stale([a.temp, a.hum, a.co2])) continue;
       for (const [k, icon, u] of [['co2', 'mdi:molecule-co2', ' ppm'], ['temp', 'mdi:thermometer', '°'], ['hum', 'mdi:water-percent', '%']]) {
         const v = a[k] ? num(st(a[k])?.state) : null, l = LEVELS[k](v);
         if (l && (l.tone === 'bad' || (k === 'co2' && l.tone === 'mid'))) alerts.push([icon, `${a.name} ${k === 'temp' ? v.toFixed(1) : Math.round(v)}${u} · ${l.word.toLowerCase()}`, l.tone, () => this._more(a[k])]);
@@ -868,6 +878,8 @@ class SpacefoxDashboardCard extends HTMLElement {
     }
     const hl = this._health(), devN = hl.bat.length + hl.off.length;
     if (devN) alerts.push([hl.bat.length ? 'mdi:battery-low' : 'mdi:lan-disconnect', devN === 1 ? `${(hl.bat[0] || hl.off[0]).n} ${hl.bat.length ? 'battery low' : 'offline'}` : `${devN} devices need attention`, 'bad', () => this._nav(link('system'), true)]);
+    const TN = ['bad', 'mid', '']; alerts.sort((x, y) => TN.indexOf(x[2]) - TN.indexOf(y[2]));
+    const shown = this._allAl ? alerts : alerts.slice(0, 3), moreAl = alerts.length - 3;
     const w = WEATHER ? st(this._wxId()) : null, cur = num(w?.attributes.temperature), as = ALARM ? st(ALARM) : null, alarm = as?.state || 'unknown';
     // Now playing: every player in the house, whole-home groups first, and the app open on a TV. A paused player leaves at once.
     const seen = new Set(), media = [...MEDIA_HOME, ...Object.values(ROOMS).flatMap((r) => r.media.map(([id, n]) => [n, id]))].filter(([, id]) => {
@@ -889,16 +901,15 @@ class SpacefoxDashboardCard extends HTMLElement {
     const since = (t) => { const d0 = new Date().setHours(0, 0, 0, 0); return !Number.isFinite(t) ? '' : t >= d0 ? `Since ${hhmm(t)}` : t >= d0 - 864e5 ? `Since yesterday ${hhmm(t)}` : `Since ${dayLabel(t)}`; };
     const nsec = (ALARM ? 1 : 0) + (DOOR ? 1 : 0), hcols = ['minmax(0,1fr)', media.length && 'minmax(190px,240px)', nsec && 'minmax(190px,240px)', WEATHER && 'minmax(140px,170px)'].filter(Boolean).join(' ');
     return `<section class="panel hhero ${media.length ? 'has-np' : ''} ${nsec ? (nsec === 1 ? 'one-sec' : '') : 'no-sec'} ${WEATHER ? '' : 'no-wx'}" style="--hcols:${hcols}">
-        <div class="hh-l"><div class="hh-hd">${head ? head.act ? `<button class="h2 hl ${head.tone}" ${this._a(head.act)}>${esc(head.t)}</button>` : `<div class="h2 hl">${esc(head.t)}</div>` : `<div class="h2 hl">${esc(this._greet())}</div>`}${(() => { const l = THEME === 'light'; return `<button class="thm" aria-label="Switch to ${l ? 'dark' : 'light'} mode" title="${l ? 'Dark' : 'Light'} mode" ${this._a(() => this._setTheme(l ? 'dark' : 'light'))}><ha-icon icon="${l ? 'mdi:weather-night' : 'mdi:white-balance-sunny'}"></ha-icon></button>`; })()}</div><div class="who">${PEOPLE.map(([n, id, pid]) => { const inH = this._isHome([n, id, pid]), z = st(pid)?.state, zn = !inH && z && !['not_home', 'home', 'unknown', 'unavailable'].includes(z) ? z.replace(/^.* - /, '') : '';
+        <div class="hh-l"><div class="hh-hd">${head ? head.act ? `<button class="h2 hl ${head.tone}" ${this._a(head.act)}>${esc(head.t)}</button>` : `<div class="h2 hl">${esc(head.t)}</div>` : `<div class="h2 hl" role="heading" aria-level="1">${esc(this._greet())}</div>`}${(() => { const l = THEME === 'light'; return `<button class="thm" aria-label="Switch to ${l ? 'dark' : 'light'} mode" title="${l ? 'Dark' : 'Light'} mode" ${this._a(() => this._setTheme(l ? 'dark' : 'light'))}><ha-icon icon="${l ? 'mdi:weather-night' : 'mdi:white-balance-sunny'}"></ha-icon></button>`; })()}</div><div class="who">${PEOPLE.map(([n, id, pid]) => { const inH = this._isHome([n, id, pid]), z = st(pid)?.state, zn = !inH && z && !['not_home', 'home', 'unknown', 'unavailable'].includes(z) ? z.replace(/^.* - /, '') : '';
             const ic = inH ? 'mdi:home' : /work|office|school/i.test(zn) ? 'mdi:briefcase' : 'mdi:map-marker-outline', where = inH ? 'Home' : zn || 'Away';
             return `<button class="pw ${inH ? 'home' : /work|office|school/i.test(zn) ? 'work' : 'away'}" title="${esc(n)}: ${esc(where)}" aria-label="${esc(n)}: ${esc(where)}, show on the map" ${this._a(() => this._more(pid))}><span class="pp">${esc(n[0])}</span><span class="pw-t"><span class="pw-n">${esc(n)}</span><span class="pw-s"><ha-icon icon="${ic}"></ha-icon><span class="pw-w">${esc(where)}</span></span></span></button>`; }).join('')}</div>
           <div class="hh-top">${(() => { const on = [];
             if (lightsOn) on.push(['mdi:lightbulb-group', `${lightsOn} ${lightsOn === 1 ? 'light' : 'lights'} on`, () => { this._lsheet = !this._lsheet; this._render(); }, 'lt']);
             const fans = Object.entries(ROOMS).flatMap(([v, r]) => r.fans.filter(([id]) => st(id)?.state === 'on').map(([id]) => [v, id]));
             if (fans.length) on.push(['mdi:fan', fans.length === 1 ? `${this._name(fans[0][1])} on` : `${fans.length} fans on`, () => this._room(fans[0][0], 'fans')]);
-            return on.length ? `<div class="now onnow">${on.map(([i, t, act, k]) => `<button class="nchip ${k || ''}" ${k ? `aria-expanded="${!!this._lsheet}"` : ''} ${this._a(act)}><ha-icon icon="${i}"></ha-icon>${esc(t)}${k ? '<ha-icon class="chev" icon="mdi:chevron-down"></ha-icon>' : ''}</button>`).join('')}</div>` : ''; })()}</div>
+            return on.length || alerts.length ? `<div class="now onnow">${on.map(([i, t, act, k]) => `<button class="nchip ${k || ''}" ${k ? `aria-expanded="${!!this._lsheet}"` : ''} ${this._a(act)}><ha-icon icon="${i}"></ha-icon>${esc(t)}${k ? '<ha-icon class="chev" icon="mdi:chevron-down"></ha-icon>' : ''}</button>`).join('')}${shown.map(([i, t, tn, act, tip]) => `<button class="nchip al ${tn}" ${tip ? `title="${esc(tip)}"` : ''} ${this._a(act)}><ha-icon icon="${i}"></ha-icon>${esc(t)}</button>`).join('')}${moreAl > 0 ? `<button class="nchip" aria-expanded="${!!this._allAl}" ${this._a(() => { this._allAl = !this._allAl; this._render(); })}>${this._allAl ? 'Show less' : `+${moreAl} more`}</button>` : ''}</div>` : ''; })()}</div></div>
 
-          ${alerts.length ? `<div class="now issues">${alerts.map(([i, t, tn, act]) => `<button class="nchip ${tn}" ${this._a(act)}><ha-icon icon="${i}"></ha-icon>${esc(t)}</button>`).join('')}</div>` : ''}</div>
         ${this._npTile(media)}
         ${ALARM ? `<button class="hh-i ${alarmIssue ? 'bad' : ''} ${alarmHot ? 'urgent' : ''}" aria-haspopup="dialog" ${this._a(() => this._openSheet('alarm'))}><ha-icon icon="${alarmHot ? 'mdi:shield-alert-outline' : armed ? 'mdi:shield-lock-outline' : 'mdi:shield-outline'}"></ha-icon><div><b>${esc(mode)}</b><span class="muted small">${as && !gone(alarm) ? since(this._since(as)) : ''}</span></div></button>` : ''}
         ${DOOR ? `<button class="hh-i ${doorIssue ? 'bad' : ''} ${door && armed ? 'urgent' : ''}" aria-haspopup="dialog" ${this._a(() => this._openSheet('door'))}><ha-icon icon="${door ? 'mdi:door-open' : 'mdi:door-closed'}"></ha-icon><div><b>${doorOff ? 'Door offline' : door ? 'Door open' : 'Door closed'}</b><span class="muted small">${rang ? `Doorbell ${rel(chime.state)}` : ds && !doorOff ? since(this._since(ds)) : ''}</span></div></button>` : ''}
@@ -909,12 +920,12 @@ class SpacefoxDashboardCard extends HTMLElement {
         return `<button class="cbtn ${off ? 'off' : ''}" aria-haspopup="dialog" aria-label="Watch the ${esc(n.toLowerCase())} camera${off ? ' (offline)' : ''}" ${this._a(() => this._openCam(id))}><ha-icon icon="${id === DOOR_CAM ? 'mdi:doorbell-video' : off ? 'mdi:cctv-off' : 'mdi:cctv'}"></ha-icon><span>${esc(n)}</span></button>`; }).join('')}</section>` : ''}
       <div class="rooms home" style="--rn:${rn(AREAS.length)}">${AREAS.map((a) => {
         const all = byArea[a.id], al = all.filter((id) => st(id).state !== 'unavailable'), on = al.filter((id) => st(id).state === 'on'), lit = on.length > 0, pend = al.some((id) => st(id).pending);
-        const tv = num(st(a.temp)?.state), hu = num(st(a.hum)?.state), chipsR = this._roomActive(a);
+        const tv = num(st(a.temp)?.state), hu = num(st(a.hum)?.state), chipsR = this._roomActive(a), old = this._stale([a.temp, a.hum, a.co2]);
         // The card opens the room. Its switch turns every lamp in the room on, or the lit ones off.
         const sw = al.length ? `<button class="rsw ${lit ? 'on' : ''} ${pend ? 'pend' : ''}" role="switch" aria-checked="${lit}" aria-label="${esc(a.name)} ${al.length > 1 ? 'lights' : 'light'}" ${this._a(() => this._do(lit ? on : al, !lit, 'light'))}><ha-icon icon="mdi:lightbulb${lit ? '-on' : '-outline'}"></ha-icon><span class="rsw-l">${al.length > 1 ? 'Lights' : 'Light'}</span><span class="rsw-n">${lit ? (al.length > 1 ? `${on.length} of ${al.length}<i class="xs"> on</i>` : 'on') : 'off'}</span><span class="sw ${lit ? 'on' : ''}"></span></button>` : all.length ? `<div class="rsw"><ha-icon icon="mdi:lightbulb-off-outline"></ha-icon><span class="rsw-n">${all.length > 1 ? 'Lights' : 'Light'} offline</span></div>` : '';
         return `<div class="panel room" style="--c:${a.color}"><button class="rlink" aria-label="Open ${esc(a.name)}" ${this._a(() => this._room(a.view))}></button>
           ${this._rname(a)}
-          <div class="rm-vals">${[...(a.temp ? [['mdi:thermometer', 'Temperature', tv !== null ? tv.toFixed(1) : '–', '°', LEVELS.temp(tv)]] : []), ...(a.hum ? [['mdi:water-percent', 'Humidity', hu !== null ? Math.round(hu) : '–', '%', LEVELS.hum(hu)]] : []), ...(a.co2 && rtone(LEVELS.co2(num(st(a.co2)?.state))) ? [(() => { const c = num(st(a.co2)?.state); return ['mdi:molecule-co2', 'CO₂', Math.round(c), 'ppm', LEVELS.co2(c)]; })()] : []), ...(() => { const pos = (ROOMS[a.view]?.covers || []).map(([id]) => st(id)?.attributes.current_position).filter((p) => p !== undefined); if (!pos.length) return []; const p = Math.round(pos.reduce((x, y) => x + y, 0) / pos.length); return [[p > 5 ? 'mdi:curtains' : 'mdi:curtains-closed', 'Curtains', p <= 5 ? 'Closed' : p >= 95 ? 'Open' : `${p}%`, '', null]]; })()].map(([ic, nm, v, u, l]) => `<div title="${nm}"><ha-icon class="rv-ico" icon="${ic}" aria-label="${nm}"></ha-icon><span class="mono" style="color:${l && l.tone !== 'ok' ? `color-mix(in oklab,${l.color},var(--text) var(--tm))` : 'inherit'}">${v}</span><span class="muted tiny">${u}</span></div>`).join('')}</div>
+          <div class="rm-vals">${[...(a.temp ? [['mdi:thermometer', 'Temperature', tv !== null ? tv.toFixed(1) : '–', '°', LEVELS.temp(tv)]] : []), ...(a.hum ? [['mdi:water-percent', 'Humidity', hu !== null ? Math.round(hu) : '–', '%', LEVELS.hum(hu)]] : []), ...(a.co2 && rtone(LEVELS.co2(num(st(a.co2)?.state))) ? [(() => { const c = num(st(a.co2)?.state); return ['mdi:molecule-co2', 'CO₂', Math.round(c), 'ppm', LEVELS.co2(c)]; })()] : []), ...(() => { const pos = (ROOMS[a.view]?.covers || []).map(([id]) => st(id)?.attributes.current_position).filter((p) => p !== undefined); if (!pos.length) return []; const p = Math.round(pos.reduce((x, y) => x + y, 0) / pos.length); return [[p > 5 ? 'mdi:curtains' : 'mdi:curtains-closed', 'Curtains', p <= 5 ? 'Closed' : p >= 95 ? 'Open' : `${p}%`, '', null]]; })()].map(([ic, nm, v, u, l]) => `<div title="${nm}"><ha-icon class="rv-ico" icon="${ic}" aria-label="${nm}"></ha-icon><span class="mono" style="color:${old && nm !== 'Curtains' ? 'var(--muted)' : l && l.tone !== 'ok' ? `color-mix(in oklab,${l.color},var(--text) var(--tm))` : 'inherit'}">${v}</span><span class="muted tiny">${u}</span></div>`).join('')}${old ? `<div class="muted small" title="The sensor has stopped reporting">${rel(old)}</div>` : ''}</div>
           <div class="room-foot">${sw}${chipsR.map(([i, t, k]) => `<button class="fchip" ${this._a(() => this._room(a.view, k))}><ha-icon icon="${i}"></ha-icon>${esc(t)}</button>`).join('')}</div></div>`;
       }).join('')}</div>
       <div class="slot">${this._dayPanel()}</div>`;
@@ -1103,9 +1114,9 @@ class SpacefoxDashboardCard extends HTMLElement {
         const tv = num(st(a.temp)?.state), hu = num(st(a.hum)?.state), bat = a.bat ? num(st(a.bat)?.state) : null;
         return `<section class="panel sroom" style="--c:${a.color}">
           <div class="room-head"><button class="rn-link" aria-label="Open ${esc(a.name)}" ${this._a(() => this._room(a.view))}>${this._rname(a)}</button>${bat !== null && bat < BAT_LOW ? `<span class="lvl bad">Battery ${Math.round(bat)}%</span>` : ''}<span class="grow"></span>${this._go('history', () => this._hist([a.temp, a.hum, a.co2].filter(Boolean)), `${a.name} history`)}</div>
-          <div class="rsay muted small">${esc(this._say(tv, hu, a.co2 ? num(st(a.co2)?.state) : null))}${withT.length > 1 && a === warmest ? ' · warmest room' : withT.length > 1 && a === coldest ? ' · coldest room' : ''}</div>
+          <div class="rsay muted small">${((old) => (old ? `No new reading for ${rel(old).replace(' ago', '')}` : esc(this._say(tv, hu, a.co2 ? num(st(a.co2)?.state) : null))))(this._stale([a.temp, a.hum, a.co2]))}${withT.length > 1 && a === warmest ? ' · warmest room' : withT.length > 1 && a === coldest ? ' · coldest room' : ''}</div>
           <div class="sr-vals" style="--n:${Math.min(3, [a.temp, a.hum, ...(a.co2 ? [a.co2] : [])].reduce((n, x) => n + (VIRT.get(x)?.ids.length || 1), 0))}">${(() => {
-            const m0 = (id, v, unit, icon, l, sc) => `<button class="meter" title="${esc(this._st(id)?.attributes.friendly_name || '')}" ${this._a(() => this._more(id))}><span class="sr-mid" style="color:${l && l.tone !== 'ok' ? `color-mix(in oklab,${l.color},var(--text) var(--tm))` : 'inherit'}"><ha-icon class="rv-ico" icon="${icon}"></ha-icon>${v}<small>${unit}</small></span>${this._scale(num(v), sc, l)}</button>`;
+            const m0 = (id, v, unit, icon, l, sc) => `<button class="meter" title="${esc(this._st(id)?.attributes.friendly_name || '')}" ${this._a(() => this._more(id))}><span class="sr-mid" style="color:${this._stale(id) ? 'var(--muted)' : l && l.tone !== 'ok' ? `color-mix(in oklab,${l.color},var(--text) var(--tm))` : 'inherit'}"><ha-icon class="rv-ico" icon="${icon}"></ha-icon>${v}<small>${unit}</small></span>${this._scale(num(v), sc, l)}</button>`;
             // Several sensors of one kind: one meter each, so an odd one out shows.
             const m = (id, v, unit, icon, l, sc) => (VIRT.get(id)?.ids || [id]).map((x) => { if (x === id) return m0(id, v, unit, icon, l, sc); const n = num(st(x)?.state), r = unit === '°C' ? (n !== null ? n.toFixed(1) : '–') : n !== null ? Math.round(n) : '–';
               return m0(x, r, unit, icon, unit === '°C' ? LEVELS.temp(n) : unit === '%' ? LEVELS.hum(n) : LEVELS.co2(n), sc); }).join('');
@@ -1184,6 +1195,19 @@ class SpacefoxDashboardCard extends HTMLElement {
     };
     const lyFull = sum(lyMonth)[ck], gmax = (Math.max(lyFull || 0, proj || 0) || 1) * 1.1;
     const monthName = now.toLocaleDateString(LOCALE, { month: 'short' });
+    // Gas against the weather: a straight line through this house's own heating days before this month (gas against that day's outdoor mean),
+    // then this month's use against what the line gives for its temperatures. Too rough for single days, so it needs a week.
+    const wx = (() => {
+      if (kk === 'elec') return '';
+      const T = new Map((d.outDay?.[OUTSIDE] || []).map((q) => [q.t, q.v])), P = allDays.filter((r) => r.gas !== undefined && (T.get(r.t) ?? null) !== null).map((r) => ({ t: r.t, x: T.get(r.t), y: r.gas }));
+      const tr = P.filter((q) => q.t < m0 && q.t > m0 - 120 * 864e5 && q.x < (TF ? 60 : 15.5)), cur = P.filter((q) => q.t >= m0); if (tr.length < 40 || cur.length < 7 || cur.length < N * 0.8) return '';
+      const mean = (f) => tr.reduce((a, q) => a + f(q), 0) / tr.length, mx = mean((q) => q.x), my = mean((q) => q.y), sxx = mean((q) => (q.x - mx) ** 2), sxy = mean((q) => (q.x - mx) * (q.y - my)), syy = mean((q) => (q.y - my) ** 2);
+      const b = sxy / sxx; if (!(b < 0) || sxy ** 2 / (sxx * syy) < 0.4) return ''; // no clear link with the weather
+      const exp = cur.reduce((a, q) => a + Math.max(0, my + b * (q.x - mx)), 0), v = Math.round((cur.reduce((a, q) => a + q.y, 0) / exp - 1) * 100); if (!Number.isFinite(v)) return '';
+      const mon = (t) => new Date(t).toLocaleDateString(LOCALE, { month: 'short' }), a0 = mon(tr[0].t), a1 = mon(tr[tr.length - 1].t), base = a0 === a1 ? a0 : `${a0}–${a1}`;
+      const tip = `At the rate you used gas in ${base}, this month's temperatures would have taken about ${Math.round(exp)} ${esc(U('gas'))}. Based on ${tr.length} days.`;
+      return `<div class="small wxg">${Math.abs(v) <= 5 ? `Gas in line with ${base}` : `Gas ${Math.abs(v)}% ${v < 0 ? 'lower' : 'higher'} than ${base}`}, weather-adjusted<span class="info" tabindex="0" role="img" aria-label="${tip}" title="${tip}">i</span></div>`;
+    })();
     const viz = N && HASC ? `<div class="viz2">
         <div class="vz">${this._gauge(thisM[ck] / gmax, { fill: true, color: fcol, tick: proj / gmax, w: 230, inner: `<b>${money(thisM[ck])}</b><span class="muted small">so far</span>` })}
           <div class="small">Heading for ${money(proj)} by month end</div><div class="muted small">${lyFull ? `${monthName} ${y - 1} was ${money(lyFull)}` : 'No full month last year'}</div></div>
@@ -1226,7 +1250,7 @@ class SpacefoxDashboardCard extends HTMLElement {
       <div class="eh-grid ${prices.length ? '' : 'no-pr'}">
         <div class="eh-a">
         <h1>${!this._loadedAt ? 'Loading…' : yoy === null ? 'No comparison<br>yet this month' : `${fname}${yoy <= 0 ? `${Math.abs(yoy)}% less` : `${yoy}% more`} than<br>this time last year`}</h1>
-        ${viz}</div>
+        ${wx}${viz}</div>
         <div class="eh-b"><div class="eyebrow">Against the same time a year before</div>
           ${table}
 </div>
@@ -1279,8 +1303,8 @@ class SpacefoxDashboardCard extends HTMLElement {
     const mp = r.media.filter(([id]) => !TVISH(id, this._hass.states[id])).filter(([id]) => { const m = st(id); return m && !this._tvEcho(id) && m.state === 'playing'; }).map(([id, n]) => { const m = st(id), t = [m.attributes.media_artist, m.attributes.media_title].filter(Boolean).join(' - ');
       return `<button class="rt-v mp" aria-label="${esc(n)}${t ? `: ${esc(t)}` : ''}" title="${esc(n)}${t ? ` · ${esc(t)}` : ''}" ${this._a(() => this._more(id))}><ha-icon icon="${m.state === 'playing' ? 'mdi:play' : 'mdi:pause'}"></ha-icon><span class="ellip mq"><span>${esc(t || n)}</span></span></button>`; }).join('');
     const back = () => { if (PUSHED) { PUSHED = false; history.back(); } else this._nav(link('home'), true); };
-    const glance = `<section class="rtitle">${this._bareHeader() ? `<button class="back" aria-label="Back" ${this._a(back)}><ha-icon icon="mdi:chevron-left"></ha-icon></button>` : ''}<ha-icon class="rt-ico" icon="${a.icon}" style="color:${a.color}"></ha-icon><div class="grow min0"><div class="h1 ellip">${esc(a.name)}</div></div>
-      <div class="rt-vals">${mp}${vals.map(([id, v, l, ic, nm]) => `<button class="rt-v" aria-label="${nm} ${v}" title="${nm} · hold for history" ${this._a(() => this._more(id))} data-hold="${this._act(() => this._hist([id]))}"><ha-icon icon="${ic}"></ha-icon><span class="mono" style="color:${l && l.tone !== 'ok' ? `color-mix(in oklab,${l.color},var(--text) var(--tm))` : 'inherit'}">${v}</span></button>`).join('')}${cv}</div></section>`;
+    const glance = `<section class="rtitle">${this._bareHeader() ? `<button class="back" aria-label="Back" ${this._a(back)}><ha-icon icon="mdi:chevron-left"></ha-icon></button>` : ''}<ha-icon class="rt-ico" icon="${a.icon}" style="color:${a.color}"></ha-icon><div class="grow min0"><div class="h1 ellip" role="heading" aria-level="1">${esc(a.name)}</div></div>
+      <div class="rt-vals">${mp}${vals.map(([id, v, l, ic, nm, old = this._stale(id)]) => `<button class="rt-v" aria-label="${nm} ${v}${old ? `, last reported ${rel(old)}` : ''}" title="${nm} · hold for history" ${this._a(() => this._more(id))} data-hold="${this._act(() => this._hist([id]))}"><ha-icon icon="${ic}"></ha-icon><span class="mono" style="color:${old ? 'var(--muted)' : l && l.tone !== 'ok' ? `color-mix(in oklab,${l.color},var(--text) var(--tm))` : 'inherit'}">${v}</span>${old ? `<span class="muted small">${rel(old)}</span>` : ''}</button>`).join('')}${cv}</div></section>`;
     return `${glance}
       ${(() => {
         const panels = [
@@ -1504,6 +1528,7 @@ h1{font-weight:600;font-size:var(--fs-t);line-height:1.3;margin:0 0 16px}
 .dwd b{font-weight:400;font-size:var(--fs-s);color:var(--muted)}
 .onnow .nchip{color:var(--text)}
 .onnow .nchip ha-icon{color:var(--muted)}
+.onnow .nchip.al ha-icon{color:var(--t)}
 .dwfacts{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:14px;color:var(--muted);font-size:var(--fs-s)}
 .dwfacts span{display:inline-flex;align-items:center;gap:6px}
 .dwfacts ha-icon{--mdc-icon-size:16px}
@@ -1968,6 +1993,8 @@ button:active,[role=button]:active{transform:scale(.97);transition-duration:80ms
 .cols.auto>.panel:first-child>.stack{flex:1;justify-content:space-evenly}
 .orow{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:34px;padding:0 8px;margin:0 -8px;border-radius:10px;text-align:left}
 .orow>.ellip{min-width:0}
+.orow .chev{--mdc-icon-size:18px;color:var(--muted);transition:transform .25s}
+.orow[aria-expanded=true] .chev{transform:rotate(180deg)}
 @media (hover:hover){
   .runrow:hover,.orow:hover{background:var(--panel2)}
 }
@@ -2043,6 +2070,7 @@ h1,.sr-mid{font-size:var(--fs-b)}
 .eh-c .prices{grid-template-columns:1fr;margin:4px 0;flex:1;grid-auto-rows:1fr}
 .price{padding:12px 16px}
 .eh-a h1{text-align:center}
+.wxg{text-align:center;margin:-4px 0 10px}
 .eh-b .ytable{margin-top:8px}
 @container sf (max-width:1150px){
   .eh-grid{grid-template-columns:1fr 1fr}
@@ -2253,7 +2281,6 @@ button.cu{width:calc(100% + 12px);border-radius:8px;padding:2px 6px;margin:0 -6p
 .hh-top{display:flex;align-items:center;min-height:32px;flex-wrap:wrap}
 .hh-top>.now{flex:0 1 auto}
 .hh-top>.onnow{flex:1}
-.hh-l .issues{margin:0}
 .room{padding:12px 14px}
 .rm-vals{margin-top:6px}
 .room-foot{padding-top:8px}

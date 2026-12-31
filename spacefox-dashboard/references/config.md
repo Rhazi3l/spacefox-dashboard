@@ -71,6 +71,7 @@ Places come from zones. A zone named like "Work" or "Office" or "School" shows t
 | `battery_low` | 15 | % under which a battery is flagged |
 | `battery_ignore` | none | battery entities never to flag. Phones and watches (Companion app) are always skipped |
 | `offline_ignore` | none | one entity of each device never to report as offline, such as a fan unplugged for the winter |
+| `stale_after` | 24 | hours of silence after which a room sensor's reading turns grey and shows its age; `false` turns it off. Lower it (3 suits most Zigbee sensors) when the sensors report often |
 | `locale` | the user's HA language | dates, times and number format |
 | `time_format` | the user's HA setting | 12 or 24 |
 | `currency` | HA's currency | Energy money |

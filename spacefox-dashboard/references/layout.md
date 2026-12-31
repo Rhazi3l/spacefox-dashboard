@@ -15,7 +15,7 @@ The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System
      - the theme button, then the headline: "Good morning", "Good afternoon" or "Good evening" (no name: the people sit right under it), replaced by the alarm, door or doorbell headline while that state lasts
      - people as small square tiles: initial, name, and the place under the name; a tap opens the person's details with their map
      - On now chips: "N lights on" slides open a list of the lamps that are on, by name only (tap one to switch it off), with one All off button: one line on desktop, wrapped on a phone; fans that are running
-     - issues: rooms too hot, cold, humid or stuffy; low batteries; offline devices
+     - on the same line, issues, worst first, three at most and then "+N more": rooms too hot, cold, humid or stuffy; low batteries; offline devices
    - **Right side (desktop):** Now playing (only while something plays; players with a real title and named TV apps first; a paused player leaves at once; cover beside the title, with a progress bar where the length is known ([tv-titles.md](tv-titles.md)), and under it only the buttons that player supports: previous and next, or, for a player that can seek but has neither (podcasts, audiobooks), back 15 s and forward 30 s with a progress bar; tapping it opens Home Assistant's pop-up, or, for a TV title, the card's own sheet with the large cover, title, progress, volume steps and playback buttons), then alarm, door and weather as three equal centred tiles: icon on top, one bold line ("Alarm off", "6° Cloudy"), one muted line ("Since 07:28", the high and low). The rain line appears only when rain is coming.
    - **Phone:** two columns. Alarm and door on the left, weather on the right. The playing tile spans both: a 94 px cover on the left (video thumbnails wider), title above the buttons on the right, buttons centred under the progress bar. **Phone landscape:** one row (people, playing, alarm and door stacked, weather) and four room cards across; people tiles get smaller so both fit side by side.
 2. **Cameras.** One slim row of buttons, icon and name (icon over name on a phone), up to four across. One tap opens that camera large and playing in a sheet; closing the sheet stops it. Cameras are on Home and not on Security because seeing them is what many people open the app for, and Home is the fewest taps. With local cameras that give still images and have no stream limit, the buttons could become live tiles. Hidden without cameras.
@@ -56,6 +56,7 @@ The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System
 
 - **This month:**
   - a headline percentage against the same days last year
+  - with gas and an outdoor sensor, one line comparing this month's gas with the months before it, adjusted for the weather (needs a week of data; hidden when gas doesn't follow the temperature)
   - a spend gauge with a month-end projection tick
   - the electricity and gas split
   - a table against a year before: month to date, the last 3 months, 12 months

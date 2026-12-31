@@ -27,7 +27,7 @@ const HOUSES = {
     ent: { 'sensor.d1': { area_id: 'den' }, 'sensor.d2': { area_id: 'den' }, 'sensor.b': { area_id: 'main_bedroom' }, 'sensor.bh': { area_id: 'main_bedroom' }, 'sensor.y': { area_id: 'back_yard' } } }),
   'German, EUR, gas in m³, no costs, not admin': house({ admin: false, lang: 'de', cur: 'EUR', energy: 'nocost', areas: { schlafzimmer: 'Schlafzimmer', kuche: 'Küche', garten: 'Garten', wintergarten: 'Wintergarten' },
     st: { 'sensor.s': T(18.4, 'S'), 'light.k': S('off', { friendly_name: 'Küche Licht' }), 'sensor.g': T(3.1, 'Garten'), 'sensor.wg': T(16, 'Wintergarten') }, ent: { 'sensor.s': { area_id: 'schlafzimmer' }, 'light.k': { area_id: 'kuche' }, 'sensor.g': { area_id: 'garten' }, 'sensor.wg': { area_id: 'wintergarten' } } }),
-  'gas only': house({ energy: 'gas' }),
+  'gas only': house({ energy: 'gas', areas: { garden: 'Garden', hall: 'Hall' }, st: { 'sensor.g': T(6, 'Garden'), 'sensor.h': T(19.5, 'Hall') }, ent: { 'sensor.g': { area_id: 'garden' }, 'sensor.h': { area_id: 'hall', device_id: 'hs' } } }),
   'big, 10 rooms, all devices': big(),
 };
 { const b = big(); HOUSES['everything unavailable'] = { ...b, st: Object.fromEntries(Object.entries(b.st).map(([k, v]) => [k, S('unavailable', { friendly_name: v.attributes.friendly_name, device_class: v.attributes.device_class, state_class: v.attributes.state_class })])) };
@@ -41,8 +41,8 @@ const ws = (h) => async (m) => {
   if (m.type === 'energy/get_prefs') { const c = h.energy === 'nocost' ? null : 1; return { energy_sources: !h.energy ? [] : [...(h.energy === 'gas' ? [] : [{ type: 'grid', stat_energy_from: 'sensor.kwh', stat_cost: c && 'sensor.kwh_cost' }]), ...(h.energy === 'elec' ? [] : [{ type: 'gas', stat_energy_from: 'sensor.gas', stat_cost: c && 'sensor.gas_cost' }])] }; }
   if (m.type === 'energy/info') return { cost_sensors: {} };
   if (m.type === 'recorder/get_statistics_metadata') return m.statistic_ids.map((x) => ({ statistic_id: x, statistics_unit_of_measurement: x === 'sensor.gas' && h.energy === 'nocost' ? 'm³' : 'kWh' }));
-  if (m.type === 'recorder/statistics_during_period') { const step = { '5minute': 3e5, hour: 36e5, day: 864e5, week: 6048e5, month: 2592e6 }[m.period], a = Date.parse(m.start_time), b = m.end_time ? Date.parse(m.end_time) : now;
-    return pts(m.statistic_ids, (id) => { const l = []; for (let t = a, i = 0; t < b; t += step, i++) { const v = 5 + Math.sin(i * 2) * 2, base = parseFloat(h.st[id]?.state) || 20; l.push({ start: t, end: t + step, change: /cost/.test(id) ? v * 0.25 + 0.5 : v, sum: i * 5, state: v, mean: base + Math.sin(i / 9), min: base - 1, max: base + 1 }); } return l; }); }
+  if (m.type === 'recorder/statistics_during_period') { const step = { '5minute': 3e5, hour: 36e5, day: 864e5, week: 6048e5, month: 2592e6 }[m.period], a = m.period === 'day' ? new Date(m.start_time).setHours(0, 0, 0, 0) : Date.parse(m.start_time), b = m.end_time ? Date.parse(m.end_time) : now;
+    return pts(m.statistic_ids, (id) => { const l = []; for (let t = a, i = 0; t < b; t += step, i++) { const v = h.energy === 'gas' ? 30 - 1.5 * (6 + Math.sin(t / 7776e5) * 3) : 5 + Math.sin(i * 2) * 2, base = parseFloat(h.st[id]?.state) || 20; l.push({ start: t, end: t + step, change: /cost/.test(id) ? v * 0.25 + 0.5 : v, sum: i * 5, state: v, mean: base + (h.energy === 'gas' ? Math.sin(t / 7776e5) * 3 : Math.sin(i / 9)), min: base - 1, max: base + 1 }); } return l; }); }
   if (m.type === 'history/history_during_period') return pts(m.entity_ids, (id) => Array.from({ length: 40 }, (_, i) => ({ s: h.st[id]?.state ?? 'unknown', lu: (now - (40 - i) * 36e5) / 1e3, a: {} })));
   if (m.type === 'logbook/get_events') return (m.entity_ids || []).flatMap((id) => [{ when: (now - 5e6) / 1e3, entity_id: id, state: h.st[id]?.state, name: h.st[id]?.attributes.friendly_name }]);
   if (m.type === 'system_log/list') { if (!h.admin) throw new Error('Unauthorized'); return [{ level: 'ERROR', name: 'a.b', count: 3, timestamp: now / 1e3 - 900, message: ['<img src=x>'] }]; }
@@ -72,10 +72,15 @@ const text = (h) => h.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g
       try { draw(); await c._load(); if (p === 'home') await c._loadPast?.(); c._acts = []; const raw = draw(), t = text(raw);
         const m = t.match(/[^|]*(NaN|undefined|null|Invalid Date|Infinity|\[object)[^|]*/g); if (m) out.push(`${p}: ${m.slice(0, 3)}`); if (/<img src=x/.test(raw)) out.push(`${p}: unescaped name`); if (/"[^"<>]*(NaN|undefined)[^"<>]*"/.test(raw)) out.push(`${p}: bad attribute ${raw.match(/.{60}(NaN|undefined).{40}/)?.[0]}`);
         if (p === 'energy' && h.energy === 'nocost' && !/Electricity [^|]*(less|more)/.test(t)) out.push('energy: the headline must name its fuel');
+        if (p === 'home' && name.startsWith('big') && !/\+\d+ more/.test(t)) out.push('home: long alert lists must fold');
+        if (p === 'energy' && name === 'gas only' && new Date().getDate() > 9 && !/Gas in line with [^|]*, weather-adjusted/.test(t)) out.push('energy: no weather-adjusted gas line');
         if (c._data.error && !h.fail) out.push(`${p}: load error ${c._data.error}`); if (process.env.SHOW === name) console.log(p, t.slice(0, 900), '\n');
       } catch (e) { out.push(`${p}: ${e.message} ${(e.stack.split('\n')[1] || '').trim()}`); } }
     // A device that is wholly unavailable is reported, unless offline_ignore names one of its entities.
     { const n = (card) => { configure({ ...hass, devices: { x: { id: 'x', name: 'Fan' } }, entities: { ...hass.entities, 'fan.gone': { entity_id: 'fan.gone', device_id: 'x' } } }, card); const c = new C(); c._hass = { ...hass, devices: { x: { id: 'x', name: 'Fan' } }, entities: { ...hass.entities, 'fan.gone': { entity_id: 'fan.gone', device_id: 'x' } }, states: { ...st, 'fan.gone': { entity_id: 'fan.gone', ...S('unavailable', { friendly_name: 'Fan' }, 9) } } }; const r = c._health(); return [...r.off, ...r.wait].filter((x) => x.id === 'fan.gone').length; };
       const got = [n({ ...h.card, _: 1 }), n({ ...h.card, offline_ignore: ['fan.gone'] })].join(); if (got !== '1,0') out.push('offline_ignore ' + got); }
+    // A sensor silent for longer than stale_after shows its age; a shorter silence, or stale_after: false, shows nothing.
+    if (name === 'gas only') { const n = (card, hrs) => { configure(hass, card); const c = new C(), old = { ...st['sensor.h'], last_updated: iso(hrs) }; c._hass = { ...hass, states: { ...st, 'sensor.h': old, 'sensor.now': { entity_id: 'sensor.now', ...S('1', {}, 0) } } }; return c._stale?.(['sensor.h']) ? 1 : 0; };
+      const got = [n({ _: 2 }, 30), n({ _: 3 }, 13), n({ stale_after: 3 }, 6), n({ stale_after: false }, 99)].join(); if (got !== '1,0,1,0') out.push('stale_after ' + got); }
     bad += out.length; console.log(out.length ? 'FAIL' : 'ok  ', name, out.length ? '\n   ' + out.join('\n   ') : ''); }
   process.exit(bad ? 1 : 0); })();
