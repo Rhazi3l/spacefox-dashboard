@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 CARD = 'custom:spacefox-dashboard-card'
 PAGES = [('home', 'Home', 'mdi:home-outline'), ('climate', 'Climate', 'mdi:thermometer'), ('energy', 'Energy', 'mdi:lightning-bolt-outline'),
          ('security', 'Security', 'mdi:shield-outline'), ('system', 'System', 'mdi:cog-outline')]
-OUTDOOR = re.compile(r'outside|outdoor|garden|yard|patio|balcony|exterior|terrace', re.I)
+OUTDOOR = re.compile(r'outside|outdoor|garden|yard|patio|balcon|balkon|exterior|ext[eé]rieur|terra[cs]|garten|au(ss|ß)en|jardi|jardí|giardin|esterno|tuin|buiten|varanda|veranda', re.I)
 
 
 class WS:
@@ -107,7 +107,7 @@ def discover(ws):
              'co2': pick('carbon_dioxide'), 'lights': [i for i in mine if i.startswith('light.')], 'fans': [i for i in mine if i.startswith('fan.')],
              'covers': [i for i in mine if i.startswith('cover.') and dc(i) in (None, 'curtain', 'blind', 'shade', 'shutter', 'awning')], 'media': [i for i in mine if i.startswith('media_player.')],
              'cameras': [i for i in mine if i.startswith('camera.')]}
-        (outdoor if OUTDOOR.search(f"{aid} {a['name']}") else rooms).append(r)
+        (outdoor if OUTDOOR.search(re.sub('wintergarten', '', f"{aid} {a['name']}", flags=re.I)) else rooms).append(r)
     unassigned_lights = [i for i in dom('light') if not area_of(i)]
     prefs = ws.call({'type': 'energy/get_prefs'}, ok_missing=True) or {}
     srcs = [s.get('type') for s in prefs.get('energy_sources', [])]
@@ -135,7 +135,7 @@ def build(plan):
     if '-' not in url: sys.exit('Home Assistant needs a hyphen in a dashboard url_path, for example "spacefox-home".')
     card = {**plan.get('card', {}), 'dashboard': url}
     rooms = [r if isinstance(r, dict) else {'area': r} for r in card.get('rooms', [])]
-    if not rooms: sys.exit('The plan needs card.rooms (the areas to show, in order): run discover and pick them.')
+    # Without rooms the card follows Home Assistant's areas by itself, and each room opens inside the current view.
     view = lambda path, title, page, icon, sub=True: {'type': 'panel', 'title': title, 'path': path, 'icon': icon, **({'subview': True} if sub else {}), 'cards': [{'type': CARD, **card, 'page': page}]}
     views = [view('home', 'Home', 'home', 'mdi:home-outline', False)]
     views += [view(p, t, p, i) for p, t, i in PAGES[1:-1]]

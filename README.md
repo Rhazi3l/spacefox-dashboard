@@ -24,11 +24,18 @@ One of:
 | `assets/spacefox-dashboard-card.js` | the dashboard card (vanilla JS, no build step) |
 | `scripts/spacefox.py` | discover, build, install, remove (Python standard library only) |
 | `references/` | design rules (colour, type, layout, motion), card options, what goes where |
+| `scripts/test-houses.js` | renders every page for ten invented homes, to check a change (Node) |
 | `evals/` | test cases for the skill |
+
+## Works with
+
+Any number of rooms, °C or °F, any currency, 12 or 24 hours, electricity or gas or both. Pages and cards with nothing to show stay hidden or say what to set up. Nothing needs editing in the code: rooms and devices come from your Home Assistant areas, and options override them.
 
 ## Not supported yet
 
-Thermostats (`climate.*`), locks and vacuums.
+- Thermostats (`climate.*`), locks and vacuums.
+- Solar, home batteries, grid export and water: the Energy page shows grid electricity and gas only.
+- Other languages: dates and numbers follow your settings, but the card's own words are in English.
 
 ## Licence
 

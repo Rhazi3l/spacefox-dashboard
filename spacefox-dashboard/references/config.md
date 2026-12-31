@@ -30,7 +30,7 @@ rooms:                     # which areas, in this order. Default: every indoor a
     exclude: [light.night_light]              # drop entities from discovery
 ```
 
-Without `rooms`, every area is a room, so a new area in Home Assistant gets a Home card, a Climate card and a room page by itself. Discovery skips areas whose name says outdoors (outside, garden, yard, patio, balcony, terrace); their temperature sensor becomes the outdoor reading. To leave other areas out, list them:
+Without `rooms`, every area is a room, so a new area in Home Assistant gets a Home card, a Climate card and a room page by itself. Discovery skips areas whose name says outdoors (outside, garden, yard, patio, balcony, terrace, and the same words in German, French, Spanish, Portuguese, Italian and Dutch); their temperature sensor becomes the outdoor reading. An area listed in `rooms` is always shown, whatever its name. To leave other areas out, list them:
 
 ```yaml
 exclude_areas: [garage, loft]
@@ -65,11 +65,12 @@ Places come from zones. A zone named like "Work" or "Office" or "School" shows t
 | `cameras` | every `camera.*` | the camera row on Home; list of ids or `{entity, name}`. Keep names short ("Office"). A camera's own motion or person `event.*` is found by itself and listed in Security's activity |
 | `security_sensors` | up to 8 door, window, garage or motion sensors | Security page checks |
 | `media_groups` | none | whole-home speaker groups, shown first in Now playing |
-| `night_room` | first area with "bed" in its id | the Climate "nights" card; `false` hides it |
+| `night_room` | first area named like a bedroom (seven languages) | the Climate "nights" card; `false` hides it |
 | `events` | none | day-arc events, see below |
 | `energy` | read from HA's Energy settings | `false` hides Energy; or give statistic ids, see below |
 | `battery_low` | 15 | % under which a battery is flagged |
 | `battery_ignore` | none | battery entities never to flag. Phones and watches (Companion app) are always skipped |
+| `offline_ignore` | none | one entity of each device never to report as offline, such as a fan unplugged for the winter |
 | `locale` | the user's HA language | dates, times and number format |
 | `time_format` | the user's HA setting | 12 or 24 |
 | `currency` | HA's currency | Energy money |

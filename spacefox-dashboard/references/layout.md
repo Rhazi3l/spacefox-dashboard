@@ -22,7 +22,7 @@ The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System
 3. **Room cards.** Equal cards, one row of up to four on desktop and two per row on phones. Each shows:
    - room name and icon in the room colour
    - one line of readings: temperature, humidity, CO₂ only when it's off, curtains as Open, Closed or their position in %
-   - the Lights switch
+   - the Lights switch, or "Lights offline" when no lamp can be reached
    - The whole card opens the room page.
 4. **Day arc.** The sun's path over a rolling 24 hours with now in the middle: day fill in the accent colour, night fill in moon blue. Pins mark the last 12 hours and the next 12 (6 and 6 on a phone in portrait). Pins closer than 34 px on screen merge into one, showing the most urgent icon; hovering or focusing it lists every event in a tooltip that shows and hides at once. Beside the arc (or below it on a phone) are Earlier and Coming up lists of time, icon and label: 5 and 4 rows, 3 and 3 on a phone, and beside the list the arc grows to its height. Anything past, pin or row, opens the logbook at that time; anything coming up opens where it can be dealt with.
 
@@ -49,8 +49,8 @@ The nav bar holds six buttons: Home, Rooms, Climate, Energy, Security and System
   - humidity range
   - worst CO₂
 - **Temperature chart:** 24 h, 48 h or 7 days. Every room in its colour, outside bold, the comfortable band shaded, reference lines at 24 and 26 °C.
-- **Room cards:** a summary line; temperature, humidity and CO₂ meters on their scales; a 24 h sparkline coloured by band; Warmest and Coldest tags.
-- **Nights card:** the sleeping room's mean temperature between 23:00 and 07:00 for the last 7 nights.
+- **Room cards:** a summary line; temperature, humidity and CO₂ meters on their scales; a 24 h sparkline coloured by band, on one scale for every room, with its lowest and highest; the summary line names the warmest and coldest room.
+- **Nights card:** the sleeping room's mean temperature between 23:00 and 07:00 for the last 7 nights, as dots.
 
 ## Energy: "Am I using more or less than last year?"
 
@@ -74,7 +74,7 @@ Cameras are on Home. Do not repeat them here.
 
 ## System: "Does anything need fixing?"
 
-- **Glance tiles:** low batteries, offline devices, updates, and log errors (admins) or automations run in 24 h (everyone else).
+- **Glance tiles:** low batteries, offline devices (those offline since a restart are named apart until 3 h pass), updates, and log errors (admins) or automations run in 24 h (everyone else).
   When every one of them is zero, a single green All clear tile replaces them, so a healthy house reads as one line.
 - **Panels:**
   - Needs attention

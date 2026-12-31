@@ -54,6 +54,9 @@ Ask the owner to set the token as an environment variable in their own terminal,
 Read it, then sort out what needs a decision:
 
 - **A room with two temperature or humidity sensors.** The card averages them (CO₂ shows the highest, battery the lowest) and Climate draws each one. Ask whether one is misplaced (a radiator valve, a sunny sill); if so, pin the other as `temperature:` in that room's entry.
+- **Several doors.** The card takes the first door sensor it finds, which could be a fridge or a shed. Ask which one is the front door and set `door:`.
+- **Areas in other languages.** Outdoor areas and bedrooms are recognised by name in English, German, French, Spanish, Portuguese, Italian and Dutch. Anything else needs `exclude_areas`, `outside` and `night_room`.
+- **Devices unplugged on purpose.** List them in `offline_ignore`, so they are not reported as faults.
 - **Lights without an area.** The card only shows lights that have an area. Suggest the owner assigns one in Settings, Areas, or leave them out. Light groups belong without an area, so a group isn't counted twice.
 - **Outdoor temperature.** Prefer a real outdoor sensor over a weather-service figure. Never pick a mean, dew point, wind chill or "feels like" value.
 - **Presence.** `person.*` is used by default. If the owner already has steadier per-person presence sensors (Wi-Fi plus GPS, for example), use those as `presence:`.
@@ -67,9 +70,9 @@ Ask only what changes the result, and put your pick first. Typical questions:
 2. **Name and place:** the dashboard name and `url_path`, and whether it shows in the sidebar. Default: "SpaceFox", `spacefox-home`, shown.
 3. **Locale and units:** only if the discovered hints look wrong, for example a UK house set to USD.
 
-Theme is not a question. Dark is the default, and each person can switch to light from the button on Home. Language, date order and 12 or 24 hours aren't questions either: the card follows each viewer's own HA profile.
+Theme is not a question. Dark is the default, and each person can switch to light from the button on Home. Date order and 12 or 24 hours aren't questions either: the card follows each viewer's own HA profile. The card's own words are in English only, so tell an owner who uses Home Assistant in another language.
 
-**Not supported yet:** thermostats (`climate.*`), locks, vacuums and alarms other than `alarm_control_panel`. Say so when discovery finds them, rather than leaving them out silently. A thermostat's temperature sensor still works as a room reading.
+**Not supported yet:** thermostats (`climate.*`), locks, vacuums, solar, home batteries, grid export, water (Energy shows grid electricity and gas only) and alarms other than `alarm_control_panel`. Say so when discovery finds them, rather than leaving them out silently. A thermostat's temperature sensor still works as a room reading.
 
 ## Step 4: write the plan
 
@@ -82,7 +85,7 @@ Write `plan.json` in a scratch folder, never inside the skill. Every card option
             "events": [{"entity": "sensor.feeder_next_feed", "name": "Cat feed", "icon": "mdi:cat"}] } }
 ```
 
-Plan keys: `dashboard` (url_path, required), `title`, `icon`, `sidebar` (default true), `resource` (default `/local/spacefox-dashboard-card.js`) and `card`. `card.rooms` is required here, because `build` makes one view per room.
+Plan keys: `dashboard` (url_path, required), `title`, `icon`, `sidebar` (default true), `resource` (default `/local/spacefox-dashboard-card.js`) and `card`. Leave `card.rooms` out and the dashboard follows Home Assistant's areas, new ones included; each room opens inside the current view. List rooms to fix their order, names or sensors; `build` then makes one view per room, and a new area has to be added by hand.
 
 `python3 scripts/spacefox.py build plan.json` prints the dashboard config (one panel view per page and per room). Add `--yaml` to get YAML for path C.
 
@@ -130,4 +133,4 @@ Read `references/design-rules.md` before changing the card's look. Read `referen
 - **Colour:** use tokens only, defined for both themes. A hard-coded colour won't follow light mode.
 - **Titles from a TV:** video titles, artwork and progress for SmartTube and Nuvio on an Android TV need extra setup in Home Assistant. Read `references/tv-titles.md`, and set it up only when the owner asks.
 - **New entities:** a new kind of thing to show (a robot vacuum, say) gets discovery in `configure()` and an override option in `references/config.md`. Never hard-code an entity ID in page code.
-- **Testing:** `node --check` the file, reinstall it, and look at desktop, phone and light mode before calling it done.
+- **Testing:** `node --check` the file, run `node scripts/test-houses.js` (it renders every page for ten invented homes, from an empty install to ten rooms, °F and another language), reinstall it, and look at desktop, phone and light mode before calling it done.

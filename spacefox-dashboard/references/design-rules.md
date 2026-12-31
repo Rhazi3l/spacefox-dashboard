@@ -46,9 +46,9 @@ Material You, not glass. No blur, no glows, no gradients behind content. State s
 | `--lamp` | `#e8d58a` | `#a38900` | a light is on, and nothing else |
 | `--moon` | `#a9c3f2` | `#638bd5` | night, cool |
 | `--cold` / `--cool` / `--hot` | `#92a9dd` / `#9bb7d4` / `#e67a85` | `#587bd3` / `#548bc0` / `#d55665` | temperature bands |
-| `--c-1` … `--c-4` | `#c3b0fd` `#63d5be` `#7fc5ff` `#eea2d4` | `#8f6edb` `#00a386` `#008cdf` `#c35aa4` | which room (identity only) |
+| `--c-1` … `--c-4` | `#c3b0fd` `#63d5be` `#7fc5ff` `#eea2d4` | `#8f6edb` `#009c80` `#008cdf` `#c35aa4` | which room (identity only) |
 | `--p-work` / `--p-away` | `#57d1e3` / `#cfbaa3` | `#009aaf` / `#9e805e` | person at work / away (home uses `--good`) |
-| `--elec` / `--gas` / `--cost` | `#8cc8e8` / `#de9cbd` / `#92c9c5` | `#0094d5` / `#c95897` / `#009b95` | Energy page series only |
+| `--elec` / `--gas` / `--cost` | `#d3da8f` / `#cfa0ea` / `#92c9c5` | `#7b8500` / `#9a4cc6` / `#009b95` | Energy page series only; lime and purple, so they never match a room |
 
 **Rules:**
 
@@ -97,7 +97,7 @@ Use exactly three sizes, each with one meaning:
 
 Motion is wanted and should be clearly noticeable, but it must never get in the way.
 
-**The entrance plays on every visit:**
+**The entrance plays once, when the app is opened.** Later pages fade in over 0.18 s:
 
 | What | Animation | Duration and timing |
 |---|---|---|
@@ -105,7 +105,6 @@ Motion is wanted and should be clearly noticeable, but it must never get in the 
 | Line charts and sparklines | `sfReveal` | 1.6 s |
 | Bars | `sfGrow` from the baseline | 1 s, 14 ms stagger per bar |
 | Gauges and rings | `sfDash` | 1.8 s after 0.3 s; tick marks light one by one, 22 ms apart |
-| Numbers | count up from zero, ease-out cubic | 1.3 s |
 | Day arc | sun pops at 0.9 s; event pins pop left to right | delay grows along the arc |
 
 **Easing:** `--ease: cubic-bezier(.2,.8,.2,1)` for everything that settles.
@@ -123,14 +122,14 @@ Motion is wanted and should be clearly noticeable, but it must never get in the 
 | 1. Lift | a card that is one tap target and opens something (Home room cards, Home alarm, door and weather tiles, glance tiles, Climate room cards) | rises 2 px on hover with a small spring (`--spring: cubic-bezier(.34,1.5,.64,1)`), sinks to 98.5% on press |
 | 2. Press | pills, chips, buttons | shrinks to 97% while pressed; never lifts |
 | 3. Rows | rows inside a card (activity, runs, options) | background highlight only |
-| 4. Entrance | every page | the table above, once per visit |
+| 4. Entrance | the first page after opening the app | the table above |
 | 5. Loops | the weather icon, urgent alerts | the only things that move on their own |
 
 A card that holds its own controls (the playing tile) never lifts; its buttons press.
 
 **Weather icon:** gently alive. Sun rays turn slowly, clouds drift, rain falls, stars twinkle. This is the one looping animation, and it is small.
 
-**Reduced motion:** `prefers-reduced-motion: reduce` turns all of it off: no entrance, no count-up, no loops.
+**Reduced motion:** `prefers-reduced-motion: reduce` turns all of it off: no entrance, no loops.
 
 **Never:** big bounces (the lift spring is the only overshoot), scroll-triggered reveals, attention pulses on normal states, or motion on every re-render. Re-renders patch the DOM in place (`morph`), so nothing replays when a state changes.
 
@@ -153,7 +152,16 @@ A card that holds its own controls (the playing tile) never lifts; its buttons p
   - `--tm` is 32% in light mode and 0% in dark, so dark pastels stay as they are. One exception: the selected nav label in dark mixes in 50% text, because room colours on their own tint fall under 4.5:1.
 - **Pale fills get a multiplier in light mode.** For example, the night half of the day arc uses `--nk: 2.6`.
 
-## 8. Gotchas
+## 8. Honest data
+
+- **Side-by-side charts share one scale.** Separate scales make a 0.5° change in one room look like a 3° rise in another.
+- **Small differences look small.** The nights card is dots on a scale at least 4 °C tall.
+- **"Since" times survive a restart.** Home Assistant resets every `last_changed` when it restarts, so the card reads history for those.
+- **The Security list keeps real changes only.** A template reload or a sensor dropping out logs the old state again.
+- **Labels wrap.** Text is cut only where the full version is one tap away.
+- **An offline lamp has no switch**, because the switch could not work.
+
+## 9. Gotchas
 
 These were each learned the hard way:
 
