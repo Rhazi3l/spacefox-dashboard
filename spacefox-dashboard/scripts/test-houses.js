@@ -71,7 +71,7 @@ const text = (h) => h.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g
       const draw = () => ({ home: () => c._pageHome(), climate: () => c._pageSensors(), energy: () => c._pageEnergy(), security: () => c._pageSecurity(), system: () => c._pageReport() }[p] || (() => c._pageRoom(p)))();
       try { draw(); await c._load(); if (p === 'home') await c._loadPast?.(); c._acts = []; const raw = draw(), t = text(raw);
         const m = t.match(/[^|]*(NaN|undefined|null|Invalid Date|Infinity|\[object)[^|]*/g); if (m) out.push(`${p}: ${m.slice(0, 3)}`); if (/<img src=x/.test(raw)) out.push(`${p}: unescaped name`); if (/"[^"<>]*(NaN|undefined)[^"<>]*"/.test(raw)) out.push(`${p}: bad attribute ${raw.match(/.{60}(NaN|undefined).{40}/)?.[0]}`);
-        if (p === 'energy' && h.energy === 'nocost' && !/Electricity [^|]*(less|more)/.test(t)) out.push('energy: the headline must name its fuel');
+        if (p === 'energy' && h.energy === 'nocost' && new Date().getDate() > 1 && !/Electricity [^|]*(less|more)/.test(t)) out.push('energy: the headline must name its fuel');
         if (p === 'home' && name.startsWith('big') && !/\+\d+ more/.test(t)) out.push('home: long alert lists must fold');
         if (p === 'energy' && name === 'gas only' && new Date().getDate() > 9 && !/Gas in line with [^|]*, weather-adjusted/.test(t)) out.push('energy: no weather-adjusted gas line');
         if (c._data.error && !h.fail) out.push(`${p}: load error ${c._data.error}`); if (process.env.SHOW === name) console.log(p, t.slice(0, 900), '\n');

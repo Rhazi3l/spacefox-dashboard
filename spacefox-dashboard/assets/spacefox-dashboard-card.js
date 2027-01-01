@@ -3,7 +3,7 @@
 // and only while a title from the optional TV titles set-up plays (references/tv-titles.md).
 // Rooms, lamps, sensors, people, alarm, door and cameras are discovered from Home Assistant's registries;
 // the card config only overrides (see references/config.md in the spacefox-dashboard skill).
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 let SELF = 'dashboard-spacefox', AREAS = [], OUTSIDE = null, ROOMS = {}, PEOPLE = [], MEDIA_HOME = [], ALARM = null, DOOR = null, DOOR_CAM = null, BELL = null;
 let CAMERAS = [], CAM_EV = {}, WEATHER = null, WEATHER2 = null, BAT_LOW = 15, BAT_IGNORE = [], OFF_IGNORE = [], STALE = 24, LOCALE = 'en-GB', CURRENCY = 'GBP', H12 = undefined, TF = false;
 const camWord = (t = '') => (/person/.test(t) ? 'Person seen' : /motion/.test(t) ? 'Movement' : /animal|pet/.test(t) ? 'Animal seen' : /vehicle/.test(t) ? 'Vehicle seen' : '');
@@ -1074,7 +1074,7 @@ class SpacefoxDashboardCard extends HTMLElement {
         <span class="sun ${num(sun.elevation) > 0 ? 'up' : ''}" style="left:50%;top:${pc(Y(now), H)}%"></span></div>
         <span class="dl" style="left:0;transform:none">${hh} h ago</span>${marks.map(([t, l]) => `<span class="dl" style="left:${pc(X(t), W)}%"><span class="lw">${l} </span>${hhmm(t)}</span>`).join('')}<span class="dl now" style="left:50%">Now</span><span class="dl" style="left:auto;right:0;transform:none">in ${hh} h</span></div>
       <div class="coming">${past.length ? `<div class="eyebrow">Earlier</div>${((tr) => { const top = (n) => [...tr, ...past.filter((e) => !tr.includes(e)).slice(-(n - tr.length))], three = top(3); return top(5).sort((x, y) => x[0] - y[0]).map((e) => row(e, !three.includes(e))).join(''); })(past.filter((e) => e[2].startsWith('Alarm triggered')).slice(-1))}` : ''}
-        <div class="eyebrow ${past.length ? 'pad' : ''}">Coming up</div>${ahead.length ? `<div class="rems">${ahead.slice(0, 4).map((e, i) => row(e, i > 2)).join('')}</div>` : '<div class="muted small">Nothing in the next 12 hours</div>'}</div>
+        <div class="eyebrow ${past.length ? 'pad' : ''}">Coming up</div>${ahead.length ? `<div class="rems">${ahead.slice(0, 4).map((e, i) => row(e, i > 2)).join('')}</div>` : `<div class="muted small">Nothing in the next ${hh} hours</div>`}</div>
     </section>`;
   }
 
